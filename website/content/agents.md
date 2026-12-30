@@ -8,7 +8,7 @@ All pages of this site exist as markdown: add `.md` to the address of a page. [l
 
 ## Rules
 
-- **Leave other devices alone.** Your user may have one open. A folder with data has one device, and a second start with the same folder ends with code 3. Give yours a folder and ports of its own: `--data /tmp/agent --serve 8081 --adb 5557`. On Windows a computer runs one device, so use the one that is there.
+- **Leave other devices alone.** Your user may have one open. A folder with data has one device, and a second start with the same folder ends with code 3. Give yours a folder, ports and a name of its own: `--data /tmp/agent --serve 8081 --adb 5557 --name Agent`. On Windows a computer runs one device, so use the one that is there.
 - **Every app can be used.** `input`, `uiautomator`, `monkey` and the script commands `tap`, `text`, `key` and `views` work in debuggable apps and in released ones.
 - **No botting, no mass account creation, no cheating.** Tinydroid must not be used for any of that.
 - **No Google services and no root.** An app that needs Google Play Services finds none here. Test that part somewhere else.
@@ -136,6 +136,6 @@ A block for the `AGENTS.md` of an app project, if your user wants one:
     - Connect: adb connect localhost:5555, then ANDROID_SERIAL=localhost:5555
     - Install and open: adb install -r APK, then adb shell am start -W -n PACKAGE/.ACTIVITY
     - Log: adb logcat -d -t 200. Screen: adb exec-out screencap -p > screen.png
-    - A second device: ./tinydroid --data FOLDER --serve 8081 --adb 5557 --net (not on Windows)
+    - A second device: ./tinydroid --data FOLDER --serve 8081 --adb 5557 --name NAME --net (not on Windows)
     - The computer is 10.0.2.2 in the app.
     - Reference: https://github.com/Gabo-div/tinydroid/blob/no-limits/docs/usage.md#developing-with-adb

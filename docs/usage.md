@@ -131,6 +131,7 @@ The port is open to this computer only, and it does not ask for a key. The shell
 | `--safe-writes` | write caches to the disk as well, and wait for the disk when an app asks for it |
 | `--proxy URL` | reach the network through an HTTP proxy |
 | `--sim CC` | a SIM card from this country, such as `id`, to try an app with it; otherwise there is none |
+| `--name NAME` | tells this device from [others](#more-than-one-device): apps, `adb` and the title of the window or page say "Tinydroid NAME" |
 | `--data FOLDER`, `--sys FOLDER` | another place for apps and data, or for the system image |
 | `--script "..."` | without a window: wait, take pictures, measure, and use an app; `--help` lists the commands |
 | `--log 2..7` | the least important message in the log: 2 is everything, 7 almost nothing |
@@ -203,9 +204,10 @@ An app that needs more than its budget of memory gets it. It is only asked to gi
 
 Each device needs a folder for its data and, if they are used in that way, ports of its own:
 
-    ./tinydroid --serve 8080 --adb 5555 --net --data one
-    ./tinydroid --serve 8081 --adb 5557 --net --data two
+    ./tinydroid --serve 8080 --adb 5555 --net --data one --name One
+    ./tinydroid --serve 8081 --adb 5557 --net --data two --name Two
 
+- With `--name` you can tell them apart. Apps, `adb devices -l`, tools that list devices and the title of the window or page say "Tinydroid One" and "Tinydroid Two".
 - On Linux a folder has one device at a time, also when containers share it. A second start with the same one says which process has it, and ends with code 3.
 - A device runs in a container or a virtual machine like anywhere else. Its ports are open to that container or machine only, so in Docker they need `--network host`.
 - On Windows a computer still runs one device. A second start brings the open window to the front and hands it the APK or address that you wanted to open. If another version is open, it asks whether to close that one.
@@ -219,7 +221,7 @@ These limits are part of the source code as well. [CONTRIBUTING.md](../CONTRIBUT
 
 **No root.** The shell has the rights that the shell of a phone has, and `run-as` for every app.
 
-**No disguise.** The device says that it is Tinydroid. It does not take the name of another phone, does not claim that a store has installed an app, and reports no check as passed that it has not made. Apps that insist on a certified phone, as many banking apps and some games do, refuse to run. That is their decision, and we do not work around it.
+**No disguise.** The device says that it is Tinydroid, also with a `--name` behind that. It does not take the name of another phone, does not claim that a store has installed an app, and reports no check as passed that it has not made. Apps that insist on a certified phone, as many banking apps and some games do, refuse to run. That is their decision, and we do not work around it.
 
 ## When something goes wrong
 

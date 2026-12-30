@@ -303,7 +303,7 @@ pub fn game(vm: &mut Vm, on: bool) {
 /// Processors that apps see. They make as many threads, each with buffers and a stack of its own, but one thread runs them
 /// all: two are enough to share work, more would only cost memory. Games compute in several threads because they expect to.
 pub fn cores(vm: &Vm) -> u32 { if vm.ext.fw.game { 4 } else { prop(vm, "tinydroid.cores").and_then(|v| v.parse().ok()).unwrap_or(2).clamp(1, 7) } }
-fn prop(vm: &Vm, k: &str) -> Option<String> { vm.props.iter().find(|p| p.0 == k).map(|p| p.1.clone()) }
+pub fn prop(vm: &Vm, k: &str) -> Option<String> { vm.props.iter().find(|p| p.0 == k).map(|p| p.1.clone()) }
 pub fn set_prop(vm: &mut Vm, k: &str, v: &str) { match vm.props.iter_mut().find(|p| p.0 == k) { Some(p) => p.1 = v.into(), None => vm.props.push((k.into(), v.into())) } }
 /// What somebody has set himself, for the processes that follow: "name=value", each with a zero after it.
 pub const KEPT: &str = "/data/property/set";

@@ -31,6 +31,7 @@ An APK at the end is opened for this run, without being installed. Without optio
 | `--app FILE` | Installs an APK for this run. Can be given more than once. An archive (`.xapk`, `.apks`, `.apkm`, `.zip`) is installed for good. |
 | `--share FOLDER` | A folder of the computer that apps see as `/sdcard/Computer`. |
 | `--data FOLDER` | Another place for apps and their data. Without it, that is `storage` beside the program. [Every device](../../docs/usage.md#more-than-one-device) that runs needs one of its own. |
+| `--name NAME` | Tells this device from others that run: apps, adb and the title of the window or page say "Tinydroid NAME". Up to 30 letters, digits, spaces, dots, dashes and underscores. |
 | `--sys FOLDER` | Another place for the system image. Without it, that is `image` beside the program. |
 | `--safe-writes` | Writes caches to the disk as well, and waits for the disk when an app asks for it. |
 

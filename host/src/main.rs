@@ -223,11 +223,21 @@ const HELP: &str = "  --serve PORT     show the screen at http://localhost:PORT
   --console        a shell of the device, for commands such as fps, rate, game, rotate, pm, am, input (help lists them)
   --size WxH --dpi N --locale id-ID --565
   --sys DIR --data DIR     system image and storage; every device that runs has a storage of its own
+  --name NAME      tells this device from others: apps, adb and the title of the window or page say \"Tinydroid NAME\"
   --script \"...\"  headless: wait ms; tap x y; swipe x y x y ms; key n; text s; rotate 0|1; shot f.png; mem.
   --log 2..7       least important message to print";
 struct Opt { /* a window of X11 (unix/screen.rs) */ screen: bool, link: Option<String>, speaks: Option<String>, console: bool, #[cfg(windows)] window: bool, #[cfg(windows)] from: isize, #[cfg(windows)] died: Option<String>, #[cfg(windows)] rose: Option<(u32, u32)>, nopack: bool, program: bool, adb: Option<u16>, afds: Option<String>, serve: Option<u16>, fds: Option<String>, proxy: Option<String>, apk: String, apps: Vec<String>, open: Option<String>, age: f64, share: String, script: String, cfg: Config, trace: u32, sys: String, data: String, dex: String, quiet: i32, stats: bool }
 /// A number behind an option, or the program ends saying which option wanted one: a typo is no panic
 fn num<T: std::str::FromStr>(o: &str, v: &str) -> T { match v.parse() { Ok(n) => n, Err(_) => { eprintln!("{o} wants a number, not {v:?}\n{FIRST}{HELP}"); std::process::exit(2); } } }
+/// The device by its name (`--name`), which tells one Tinydroid from another and never takes it for something else. None: apps put it into headers, and adb between `;` and `=`.
+fn model(v: &str) -> Option<String> {
+    let v = v.strip_prefix("Tinydroid ").unwrap_or(v);
+    let good = v.len() <= 30 && v.starts_with(|c: char| c.is_ascii_alphanumeric()) && v.chars().all(|c| c.is_ascii_alphanumeric() || " ._-".contains(c));
+    good.then(|| format!("Tinydroid {v}"))
+}
+const MODEL: &str = "ro.product.model";
+/// What it is called, for whoever looks at it from this computer
+fn name(m: &Machine) -> String { tinydroid_core::fw::os::prop(&m.vm, MODEL).unwrap_or_default() }
 /// The kinds of --trace, by name
 fn traces(v: &str) -> u32 { v.split(',').map(|t| match t { "class" => T_CLASS, "call" => T_CALL, "exc" => T_EXC, "native" => T_NATIVE, "gc" => T_GC, "thread" => T_THREAD, "jni" => T_JNI, "svc" => T_SVC, "step" => T_STEP, "slow" => T_SLOW, _ => 0 }).fold(0, |x, y| x | y) }
 fn main() {
@@ -278,6 +288,7 @@ fn main() {
             "--console" => { o.console = true; i -= 1; }
             "--game" | "--no-game" => { o.cfg.props.push(("tinydroid.game".into(), if a[i - 2] == "--game" { "on" } else { "off" }.into())); i -= 1; }
             "--tv" => { o.cfg.props.push(("tinydroid.tv".into(), "1".into())); tv = true; i -= 1; }
+            "--name" => match model(&v) { Some(n) => o.cfg.props.push((MODEL.into(), n)), None => { eprintln!("--name wants up to 30 letters, digits, spaces and ._- with a letter or digit first, not {v:?}"); std::process::exit(2); } },
             "--landscape" => { o.cfg.props.push(("tinydroid.rotate".into(), "1".into())); i -= 1; }
             "--script" => o.script = v,
             "--sys" => o.sys = v,
@@ -438,6 +449,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
         if cfg!(feature = "trace") { v.extend(["--dex".into(), o.dex.clone()]); }
         if let Some(p) = &o.proxy { v.extend(["--proxy".into(), p.clone()]); }
         if o.cfg.net { v.push("--net".into()); }
+        for (_, n) in o.cfg.props.iter().filter(|p| p.0 == MODEL) { v.extend(["--name".into(), n.clone()]); }
         v
     });
     if o.program {
@@ -592,7 +604,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
             if let Some(a) = to { become_(&a, "", t0.elapsed().as_secs_f64(), Some(&*w), &mut m, &mut adb, &mut talk); }
             { let mut s = sound.borrow_mut(); s.on = w.borrow().listening(); if s.pcm.len() >= 960 || !s.on { if s.on { w.borrow_mut().hear(&s.pcm); } s.pcm.clear(); } }
             let now = std::time::Instant::now();
-            if now >= next { next = now + std::time::Duration::from_secs(1); let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); if o.screen { w.borrow_mut().title(&format!("Tinydroid{}, {} MB RAM{}", if m.vm.ext.fw.game { format!(", {}", tr!("game mode")) } else { String::new() }, (s.2 + 512) >> 10, if web == 0 { String::new() } else { format!(" + web {} MB", (web + 512) >> 10) })); } w.borrow_mut().tell(&format!("mem {}{}", tr!("{0} MB RAM, {1} MB of it can't be released", (s.0 + 512) >> 10, (s.2 + 512) >> 10), if web == 0 { String::new() } else { format!("; {}", tr!("browser for web pages: {0} MB", (web + 512) >> 10)) })); }
+            if now >= next { next = now + std::time::Duration::from_secs(1); let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); if o.screen { w.borrow_mut().title(&format!("{}{}, {} MB RAM{}", name(&m), if m.vm.ext.fw.game { format!(", {}", tr!("game mode")) } else { String::new() }, (s.2 + 512) >> 10, if web == 0 { String::new() } else { format!(" + web {} MB", (web + 512) >> 10) })); } w.borrow_mut().tell(&format!("mem {}{}", tr!("{0} MB RAM, {1} MB of it can't be released", (s.0 + 512) >> 10, (s.2 + 512) >> 10), if web == 0 { String::new() } else { format!("; {}", tr!("browser for web pages: {0} MB", (web + 512) >> 10)) })); }
             let d = adb.as_mut().map_or(d, |a| d.min(a.pump(&mut m)));
             let d = talk.as_mut().map_or(d, |t| d.min(t.pump(&mut m)));
             let d = m.rest(d);
@@ -1071,7 +1083,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
             behind = if late * 2 > seen && seen < 56 { behind + 1 } else { behind.saturating_sub((seen > 0) as u32) };
             if behind == 30 && !heavy && x.min(y) > w::fit().0 { heavy = true; m.tell("Ltinydroid/Prefs;", "heavy(Ljava/lang/String;)V", &format!("{}{}", x.min(y), if os::battery().is_some() { " battery" } else { "" })); }
         }
-        if now >= next { next = now + std::time::Duration::from_secs(1); let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); w::title(&format!("Tinydroid{}, {} MB RAM{}", if w::playing() { format!(", {}", tr!("game mode")) } else { String::new() }, (s.2 + 512) >> 10, if web == 0 { String::new() } else { format!(" + web {} MB", (web + 512) >> 10) })); }
+        if now >= next { next = now + std::time::Duration::from_secs(1); let s = os::usage(); let web = tinydroid_core::fw::web::memory(&mut m.vm); w::title(&format!("{}{}, {} MB RAM{}", name(&m), if w::playing() { format!(", {}", tr!("game mode")) } else { String::new() }, (s.2 + 512) >> 10, if web == 0 { String::new() } else { format!(" + web {} MB", (web + 512) >> 10) })); }
         // messages wake this loop up, sockets do not: look often while somebody is connected
         let d = adb.as_mut().map_or(d, |a| { let t = a.pump(&mut m); if a.busy() { d.min(t).min(15_000_000) } else { d } });
         let d = talk.as_mut().map_or(d, |t| d.min(t.pump(&mut m)));

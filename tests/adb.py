@@ -450,6 +450,21 @@ def pictures(d):
     with d.away():
         d.go('--serve', str(d.port + 1)); d.open(DEV, cls='id.tinydroid.dev.Main\\$Secret'); p = Page(d.port + 1); d.ok('whoever sits at the page sees the secret window', p.shows(360, 640, M)); d.eq('while it is black for screencap', d.picture()[2](360, 640), B); p.s.close(); d.p.terminate(); d.p.wait()
 
+def named(d):
+    """--name tells one Tinydroid from another: for apps, for tools, and for whoever has their pages side by side. None of them takes it for something else"""
+    import http.client
+    P = d.port + 1
+    def page():
+        c = http.client.HTTPConnection('127.0.0.1', P, timeout=10)
+        try: c.request('GET', '/'); return re.search('<title>(.*?)</title>', c.getresponse().read().decode())[1]
+        except OSError as e: return repr(e)
+    def app(): d.sh(f'logcat -c; am start -n {DEV}/id.tinydroid.dev.Main --es do who'); m = d.heard('^who (.*)$'); return m and m[1].split('|')
+    with d.away():
+        for o, n in (((), 'Tinydroid'), (('--name', 'Uno'), 'Tinydroid Uno'), (('--name', 'Tinydroid No. 2_b-c'), 'Tinydroid No. 2_b-c')):
+            d.go('--serve', str(P), *o); d.open(DEV); d.eq(f'{n}: an app', app(), ['Tinydroid', 'Tinydroid', n])
+            d.like(f'{n}: adb devices', rf'^{d.name}\s.* model:' + re.sub(r'\W', '_', n) + ' ', d.a('devices', '-l', dev=False)[1]); d.eq(f'{n}: the settings', d.out('getprop ro.product.model; settings get global device_name; settings get secure bluetooth_name').split('\n'), [n] * 3); d.eq(f'{n}: its page', page(), n); d.p.terminate(); d.p.wait()
+        for x in ('', ' a', '-a', '--serve', 'a;b', 'a=b', 'a\nb', 'a<b', '\u00f1', 'x' * 31):
+            r = subprocess.run([*d.args, '--name', x, '--script', 'wait 1'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60); d.eq(f'no name: {x!r}', (r.returncode, r.stderr[:12]), (2, '--name wants'))
 def network(d):
     """Where the computer is for an app, `adb reverse` and `adb forward`"""
     import http.server, socketserver
@@ -897,7 +912,7 @@ def decoder():
     """core/examples/avc.rs, which makes pictures of a stream"""
     if not getattr(decoder, 'at', None): subprocess.run(['cargo', 'build', '--profile', 'quick', '-q', '-p', 'tinydroid-core', '--example', 'avc'], cwd=HERE, check=True, capture_output=True); decoder.at = f'{HERE}/target/quick/examples/avc'
     return decoder.at
-PARTS = (quiet, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, looks, film, record, network, wifi, streams, tools)
+PARTS = (quiet, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, film, record, network, wifi, streams, tools)
 def helper():
     """tests/beside, as people get it"""
     o, src = f'{HERE}/target/beside.apk', f'{HERE}/tests/beside'

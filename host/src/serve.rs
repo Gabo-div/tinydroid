@@ -77,7 +77,7 @@ impl Client {
         true
     }
     /// Answers plain requests and turns one into a web socket.
-    fn hello(&mut self) -> bool {
+    fn hello(&mut self, name: &str) -> bool {
         let e = match self.inp.windows(4).position(|w| w == b"\r\n\r\n") { Some(e) => e, None => return self.inp.len() < 16384 };
         let q = String::from_utf8_lossy(&self.inp[..e]).into_owned();
         self.inp.drain(..e + 4);
@@ -90,7 +90,7 @@ impl Client {
             self.out.extend(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {k}\r\n\r\n").bytes());
             self.up = true;
         } else {
-            let (st, b) = if local && q.starts_with("GET / ") { ("200 OK", lang::page(include_str!("serve.html")).replace("/* gamepad */", include_str!("../../web/www/gamepad.js"))) } else { ("404 Not Found", String::new()) };
+            let (st, b) = if local && q.starts_with("GET / ") { ("200 OK", lang::page(include_str!("serve.html")).replace("<title>Tinydroid<", &format!("<title>{name}<")).replace("/* gamepad */", include_str!("../../web/www/gamepad.js"))) } else { ("404 Not Found", String::new()) };
             self.out.extend(format!("HTTP/1.1 {st}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\r\n{b}", b.len()).bytes());
         }
         true
@@ -185,8 +185,8 @@ impl Front for Serve {
         while crate::os::sock::knock(raw(&self.l)) {
             let s = match self.l.accept() { Ok(x) => x.0, Err(_) => break };
             // a page load is answered at once and does not take the window away
-            let mut n = Client::new(s, false);
-            for _ in 0..200 { if !n.flow() { break; } if !n.up && !n.hello() { break; } if n.up || n.out.is_empty() && n.inp.is_empty() && { std::thread::sleep(std::time::Duration::from_millis(1)); false } { break; } }
+            let (mut n, name) = (Client::new(s, false), crate::name(m));
+            for _ in 0..200 { if !n.flow() { break; } if !n.up && !n.hello(&name) { break; } if n.up || n.out.is_empty() && n.inp.is_empty() && { std::thread::sleep(std::time::Duration::from_millis(1)); false } { break; } }
             if n.up { self.part(m); self.c = Some(n); }
         }
         let c = match &mut self.c { Some(c) => c, None => return };

@@ -26,6 +26,7 @@ class Native {
     static native int followupEnd(int[] a);
     static native int keep(); static native int givenBack(long queue); static native int lockAssets(android.content.res.AssetManager m);
     static native long grows(String path, long was);
+    static native int east(long at);
     /** From where to where a file is mapped, and which part of it */
     static String mapped(java.io.File f) throws Exception {
         java.util.TreeSet<String> t = new java.util.TreeSet<>();
@@ -80,6 +81,17 @@ class Native {
             int[] bad = { 0 }; Thread w = new Thread(() -> bad[0] = busy()); long t = System.nanoTime(); w.start();
             for (int i = 0; i < 60; i++) { Thread x = new Thread(Native::here); x.start(); x.join(); }
             w.join(); Suite.eq(bad[0], 0); t = (System.nanoTime() - t) / 1000000; Suite.eq(t < 2500 ? "" : t + " ms", "");
+        });
+        // libc keeps the zone until it hears that there is another one
+        s.test("the clock on the wall in native code", () -> {
+            java.lang.reflect.Method set = Class.forName("android.os.SystemProperties").getMethod("set", String.class, String.class); String was = Suite.prop("persist.sys.timezone");
+            try {
+                for (String z : new String[] { "Asia/Kathmandu", "America/New_York", "UTC", "America/New_York" }) {
+                    set.invoke(null, "persist.sys.timezone", z);
+                    // in summer and in winter
+                    for (long t : new long[] { 1600000000, 1610000000 }) Suite.eq(z + " " + east(t), z + " " + java.util.TimeZone.getTimeZone(z).getOffset(t * 1000) / 1000);
+                }
+            } finally { set.invoke(null, "persist.sys.timezone", was); }
         });
         s.test("the list of fonts for native code", () -> Suite.eq(fontlist(), 0));
         s.test("names asked for one network", () -> Suite.eq(network(), 0));

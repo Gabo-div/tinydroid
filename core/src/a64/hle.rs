@@ -441,6 +441,8 @@ fn libc(r: &mut dyn Table) {
         if std::mem::take(&mut vm.proc().scs) || n < 2 { return Ok(0); } let mut b = [0; 4]; vm.host.random(&mut b); Ok((u32::from_le_bytes(b) % n) as u64) });
     r.f("arc4random_buf", |vm, c| { vm.host.random(unsafe { std::slice::from_raw_parts_mut(x!(c, 0) as usize as *mut u8, x!(c, 1) as usize) }); Ok(0) });
     // properties: the pointer of a prop_info is its index plus one, times 128
+    /// Whoever has read a property keeps it until this number is another one. All begin with 0, so none may be that, and an odd one says that somebody is writing.
+    fn serial<'a>(l: impl Iterator<Item = &'a (String, String)>) -> u64 { l.flat_map(|p| p.1.bytes().chain([0])).fold(0x811c_9dc5u32, |h, c| (h ^ c as u32).wrapping_mul(0x100_0193)) as u64 & !1 | 2 }
     fn put(p: u64, s: &str, max: usize) -> u64 { let n = s.len().min(max - 1); unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), p as usize as *mut u8, n); *((p + n as u64) as usize as *mut u8) = 0; } n as u64 }
     r.f("__system_property_get", |vm, c| { let k = unsafe { cstr(x!(c, 0)) }; let v = vm.props.iter().find(|p| p.0 == k).map(|p| p.1.clone()).unwrap_or_default(); Ok(put(x!(c, 1), &v, 92)) });
     r.f("__system_property_find", |vm, c| { let k = unsafe { cstr(x!(c, 0)) }; Ok(vm.props.iter().position(|p| p.0 == k).map_or(0, |i| (i as u64 + 1) * 128)) });
@@ -454,7 +456,7 @@ fn libc(r: &mut dyn Table) {
         put(b, &k, 4096);
         let q = b + k.len() as u64 + 1;
         put(q, &v, 4096);
-        c.cpu.x[1] = b; c.cpu.x[2] = q; c.cpu.x[3] = 0;
+        c.cpu.x[1] = b; c.cpu.x[2] = q; c.cpu.x[3] = serial(vm.props.get(i).into_iter());
         let lr = c.cpu.x[30];
         // `Ok` sets x0 and jumps to x30, which is the callback itself
         c.cpu.x[16] = lr;
@@ -462,7 +464,9 @@ fn libc(r: &mut dyn Table) {
         c.cpu.x[30] = f;
         Ok(cookie)
     });
-    for n in ["__system_property_foreach", "__system_property_set", "__system_properties_init", "__system_property_serial", "__system_property_area_serial"] { r.f(n, |_, _| Ok(0)); }
+    r.f("__system_property_serial", |vm, c| Ok(serial(vm.props.get((x!(c, 0) / 128).wrapping_sub(1) as usize).into_iter())));
+    r.f("__system_property_area_serial", |vm, _| Ok(serial(vm.props.iter())));
+    for n in ["__system_property_foreach", "__system_property_set", "__system_properties_init"] { r.f(n, |_, _| Ok(0)); }
     r.f("getaddrinfo", |vm, c| named_hosts(vm, c, 0));
     // the same for one network, whose number comes first: there is only one
     r.f("android_getaddrinfofornetwork", |vm, c| named_hosts(vm, c, 1));

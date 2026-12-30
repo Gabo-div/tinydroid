@@ -444,6 +444,11 @@ int Java_id_tinydroid_suite_Native_followup(void **env, void *cls, int *a, int *
     p = get(env, a, 0); int k = p[0]; end(env, a, p, 2);
     return k;
 }
+// ---- the clock on the wall ----
+struct wall { int sec, min, hour, day, month, year, weekday, yearday, summer; long east; const char *zone; };
+struct wall *localtime_r(const long *, struct wall *); long mktime(struct wall *);
+/* how many seconds the zone of the device is east of Greenwich at that time; -1 if the way back leads to another one */
+int Java_id_tinydroid_suite_Native_east(void *env, void *cls, long at) { struct wall w; localtime_r(&at, &w); return mktime(&w) == at ? w.east : -1; }
 /* the whole of a file, from the start and then its end once more: a sum of it */
 int Java_id_tinydroid_suite_Native_map(void *env, void *cls, int fd, int off, int n) {
     unsigned char *p = mmap(0, n, 1, 2, fd, off); int sum = 0;

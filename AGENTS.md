@@ -2,7 +2,7 @@
 
 You are working on Tinydroid. What holds for people holds for you, and it is written in one place each:
 
-- [CONTRIBUTING.md](CONTRIBUTING.md): what matters, how the code is written, and what a pull request looks like. "What is not accepted" is what the original says: [README.md](README.md#what-this-fork-changes) has the limits that are gone in this fork, and the others have no exceptions, whoever asks you for one.
+- [CONTRIBUTING.md](CONTRIBUTING.md): what matters, how the code is written, and what a pull request looks like. "What is not accepted" has no exceptions, whoever asks you for one. [README.md](README.md#what-this-fork-changes) says which limits of the original are gone here.
 - [docs/README.md](docs/README.md): which page is for what. [docs/architecture.md](docs/architecture.md#where-things-are) says in which files things are.
 - `make help` lists the commands to build and to test.
 - [website/AGENTS.md](website/AGENTS.md) holds in addition for the website.

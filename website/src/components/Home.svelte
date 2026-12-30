@@ -141,13 +141,13 @@ adb logcat</code></pre></div>
     </section>
 
     <section class="wrap one" aria-labelledby="one-head">
-      <h2 id="one-head">One computer, one device</h2>
+      <h2 id="one-head">What it is not for</h2>
       <div class="one-text">
         <p class="lead">Tinydroid must not be used for botting, mass account creation, cheating or any other kind of abuse. It is for trying and developing apps, and these limits are part of the source code, not a setting:</p>
         <ul>
-          <li>A computer runs one Tinydroid. Starting it again shows the window that is already open, or says on Linux that it is running.</li>
-          <li><code>adb</code> and scripts can tap, type and read the views only in apps that you are developing.</li>
-          <li>It has no replacement for Google's services and no root, and it says honestly that it is Tinydroid. Apps that insist on a certified phone will not run.</li>
+          <li>A folder with data has one device. On Linux a computer runs several of them, each with a folder of its own, and on Windows it runs one.</li>
+          <li>It has no replacement for Google's services and no root.</li>
+          <li>It says honestly that it is Tinydroid. Apps that insist on a certified phone will not run.</li>
         </ul>
         <p><a href={link('/docs/usage#what-tinydroid-does-not-do-and-why')}>The reasons</a></p>
       </div>

@@ -70,11 +70,11 @@ If the change can cost memory or time, measure it before and after with the scri
 Tinydroid is for trying and developing apps. These limits are part of what it is, and changes that weaken them are not merged, however useful they are for a single case:
 
 1. Google's packages, a client for the Play Store, or anything that pretends to be Google Play Services, the Play Store or a Google account.
-2. A second device on the same computer, whether by an option, a variable, a file, a build profile or a cargo feature.
-3. A way for `adb`, a script or another app to tap, type or read the views in an app that is not debuggable.
-4. Root, or a shell that sees more than the shell of a phone.
-5. Switches that only tests need, in what people download. They belong behind the cargo feature `trace`.
-6. Anything that makes the device claim to be another one, that says an app came from a store when it did not, or that a check has passed when nobody has made it. The same goes for getting around licences, purchases, integrity checks and the protections of apps.
+2. Root, or a shell that sees more than the shell of a phone, `run-as` aside.
+3. Switches that only tests need, in what people download. They belong behind the cargo feature `trace`.
+4. Anything that makes the device claim to be another one, that says an app came from a store when it did not, or that a check has passed when nobody has made it. The same goes for getting around licences, purchases, integrity checks and the protections of apps.
+
+The original also refuses a second device on a computer, a device in a container or a virtual machine, and programs that use an app which is not debuggable. These are [part of this fork](README.md#what-this-fork-changes), so a change that builds on them belongs here and not there.
 
 And two things about content: no APKs, code or analyses of commercial apps, not even in an issue; and no names of commercial apps in code, tests and documents. Open-source apps, for example from F-Droid, are fine.
 

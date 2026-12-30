@@ -7,7 +7,7 @@ It is experimental. Of 368 free apps that were tried, 169 do what they are for, 
 ## Before you start
 
 - Tinydroid is free for personal use and for developers who work alone. Companies need a [paid license](https://github.com/zhinea/tinydroid#license).
-- A computer runs one Tinydroid at a time.
+- On Linux a computer runs [more than one Tinydroid](../../docs/usage.md#more-than-one-device), each with a folder of its own for its data. On Windows it runs one at a time, and so do the releases below everywhere, which are those of the original: [build](../../docs/building.md) this branch for more.
 - Apps with native code need libraries for arm64-v8a. Apps without native code always fit.
 - There are no Google services, so apps that need them to sign in, for maps or for purchases do not work, or only partly.
 

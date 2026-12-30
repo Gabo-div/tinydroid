@@ -66,11 +66,17 @@ The details are in [an architecture document](docs/architecture.md).
 
 ## What this fork changes
 
-[The original](https://github.com/zhinea/tinydroid) runs one device per computer, and there `adb` and scripts can use only apps that you are developing (debuggable ones). Here
+[The original](https://github.com/zhinea/tinydroid) runs one device per computer, none in a container or a virtual machine, and there `adb` and scripts can use only apps that you are developing (debuggable ones). Here
 
 - a computer runs [several devices](docs/usage.md#more-than-one-device) at the same time (not on Windows);
+- a device starts in containers and virtual machines as well;
 - `adb` and scripts can tap, type and read the views in every app;
+- tools such as the device panel of T3 Code [show the screen and use the apps](docs/usage.md#developing-with-adb);
 - the Wi-Fi of the device can be turned off and on.
+
+The packages under "Get it" are those of the original. For these changes [build](docs/building.md) this branch:
+
+    git clone -b no-limits https://github.com/Gabo-div/tinydroid
 
 As in the original it has no replacement for Google's services, no root, and says honestly that it is Tinydroid. Apps that insist on a certified phone will not run.
 

@@ -1,8 +1,8 @@
 # API reference
 
-What you can tell Tinydroid from outside: with options, a script, the console and adb. This page describes the source code on the branch `main`. A release can be a little older, and `tinydroid --help` says what yours knows.
+What you can tell Tinydroid from outside: with options, a script, the console and adb. This page describes the source code on the branch `no-limits`. The releases are those of the original, which has more limits, and `tinydroid --help` says what yours knows.
 
-One rule holds everywhere on this page: a program may tap, type and read the views only in an app that is debuggable, and in Tinydroid's own home screen and settings. Released apps are not debuggable. [The reasons](../../docs/usage.md#what-tinydroid-does-not-do-and-why).
+A program may tap, type and read the views in every app, debuggable or not.
 
 ## Command line
 
@@ -30,7 +30,7 @@ An APK at the end is opened for this run, without being installed. Without optio
 |---|---|
 | `--app FILE` | Installs an APK for this run. Can be given more than once. An archive (`.xapk`, `.apks`, `.apkm`, `.zip`) is installed for good. |
 | `--share FOLDER` | A folder of the computer that apps see as `/sdcard/Computer`. |
-| `--data FOLDER` | Another place for apps and their data. Without it, that is `storage` beside the program. |
+| `--data FOLDER` | Another place for apps and their data. Without it, that is `storage` beside the program. [Every device](../../docs/usage.md#more-than-one-device) that runs needs one of its own. |
 | `--sys FOLDER` | Another place for the system image. Without it, that is `image` beside the program. |
 | `--safe-writes` | Writes caches to the disk as well, and waits for the disk when an app asks for it. |
 
@@ -76,7 +76,7 @@ A development build knows a few more options for tests, among them `--trace`. [B
 | `0` | The program has ended, or a script has run to its end. |
 | `1` | It could not start, or a command of a script failed. The error output says why. |
 | `2` | An option that does not exist, a value that does not fit, or an APK that is not there. |
-| `3` | Tinydroid is already running on this computer, or it cannot make sure that it is the only one. |
+| `3` | Another device has this folder with data, or Tinydroid cannot make sure that it is the only one there. |
 
 An app that crashes does not change the code of a script. Look for `Crash(` in what the script prints.
 
@@ -97,9 +97,7 @@ Coordinates are pixels of the device. What is printed begins with the seconds si
 | `idle 5000` | Until there is nothing to do, or so many milliseconds. |
 | `until NAME 20000` | Until a window with this in its name has been drawn, or so many milliseconds. If it does not come, the script goes on. |
 
-### Using an app under development
-
-These end the script with an error if the app in front is not debuggable.
+### Using an app
 
 | Command | What it does |
 |---|---|
@@ -170,14 +168,16 @@ The port is open to this computer only, and it does not ask for a key. If an adb
 | | |
 |---|---|
 | Install and remove | `install` with `-r`, `-d` and `-g`, `install-multiple`, `uninstall` with `-k` |
-| Files | `push`, `pull`, `ls`, `shell run-as PACKAGE` for debuggable apps |
+| Files | `push`, `pull`, `ls`, `shell run-as PACKAGE` for every app that is installed |
 | Ports | `forward`, `reverse` |
 | Log | `logcat` with the usual formats and filters, `-d`, `-c`, `-t`, `-T`, `-e`, `-m`, `--pid`, `-b crash` |
 | Pictures | `exec-out screencap -p`, of any app. Windows with `FLAG_SECURE` are black. |
 | Activities | `shell am start` with `-W`, `-S`, `-n`, `-a`, `-d` and extras, `am force-stop`, `am broadcast`, `am start-service` for the app in front |
-| Tests | `shell am instrument -w`, also with `-r`, `-m` and `-e`, if the test is signed with the same key as the app |
+| Tests | `shell am instrument -w`, also with `-r`, `-m` and `-e`, if the test is signed with the same key as the app. A helper that tests nobody but itself and works with `UiAutomation`, as tools bring one along, runs beside the app in front |
 | Packages | `shell pm list packages`, `path`, `clear`, `grant`, `revoke`, `resolve-activity --brief` |
-| Input and views | `shell input`, `uiautomator dump`, `monkey`, for debuggable apps. With a count of 1, `monkey` only opens an app, and that works for any. |
+| Input and views | `shell input`, `uiautomator dump`, `monkey`. With a count of 1, `monkey` only opens an app. |
+| Films | `shell screenrecord`, and tools that bring version 4 of the server of scrcpy along: they get the picture and send input. There is no sound |
+| Network | `shell svc wifi disable` and `enable`, `shell cmd connectivity airplane-mode enable` and `disable` |
 | State | `shell dumpsys` with `activity`, `battery`, `diskstats`, `display`, `meminfo`, `package`, `window`; `settings`, `appops`, `content`, `getprop` |
 | Shell | pipes, loops, variables, and about a hundred Unix commands. `adb shell toybox` prints their names. |
 
@@ -194,9 +194,8 @@ The port is open to this computer only, and it does not ask for a key. If an adb
 
 - A debugger. There is no JDWP: "Run" in Android Studio works, "Debug" does not.
 - `adb root`, `adb remount` and `adb tcpip`. There is no root, the system is read-only, and nobody but this computer can connect.
-- `input`, `uiautomator` and `monkey` with more than one event in a released app. They end with an error that says so.
-- `screenrecord`, `bugreport`, `pm disable` and `pm hide`.
-- A test that drives other apps from an app of its own, because one app is alive at a time.
+- `bugreport`, `pm disable` and `pm hide`.
+- A test that drives other apps from an app of its own, because one app is alive at a time. Only a helper as in the table above can do that.
 
 ## Network addresses
 
@@ -231,4 +230,4 @@ All others are for work on Tinydroid itself, and many of them do something only 
 - [Variables of the translator](../../docs/architecture.md#the-translator), such as `TINYDROID_DEX`
 - [Variables of the build scripts](../../docs/building.md#environment-variables), such as `TOOLS` and `BIN`
 
-No option and no variable starts a second device on the same computer, opens released apps to programs, or makes the device claim to be another one. [What is fixed in the source](../../docs/architecture.md#what-is-fixed-in-the-source).
+No option and no variable starts a second device in the same folder with data, gives the device root, or makes it claim to be another one. [What is fixed in the source](../../docs/architecture.md#what-is-fixed-in-the-source).

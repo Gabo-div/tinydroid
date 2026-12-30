@@ -2,12 +2,14 @@
 
 This page is for coding agents that develop an Android app and want to see it run. It has the whole way, from the build to the log, as commands that end by themselves. The [API reference](api.md) has every option.
 
+It is about a [build](../../docs/building.md) of the branch `no-limits`. The releases are those of the original: there a computer runs one device, and programs can use only debuggable apps.
+
 All pages of this site exist as markdown: add `.md` to the address of a page. [llms.txt](/llms.txt) lists them.
 
 ## Rules
 
-- **Only the app under development.** `input`, `uiautomator`, `monkey` and the script commands `tap`, `text`, `key` and `views` work in debuggable apps, which is what Gradle's `debug` build makes. In a released app they end with an error. That is on purpose and part of the source code. Do not look for a way around it. Tell your user instead.
-- **One device per computer.** A second start on Linux ends with code 3. Use the device that is there. To run tests on many devices at once, use the official emulator or a test lab.
+- **Leave other devices alone.** Your user may have one open. A folder with data has one device, and a second start with the same folder ends with code 3. Give yours a folder and ports of its own: `--data /tmp/agent --serve 8081 --adb 5557`. On Windows a computer runs one device, so use the one that is there.
+- **Every app can be used.** `input`, `uiautomator`, `monkey` and the script commands `tap`, `text`, `key` and `views` work in debuggable apps and in released ones.
 - **No botting, no mass account creation, no cheating.** Tinydroid must not be used for any of that.
 - **No Google services and no root.** An app that needs Google Play Services finds none here. Test that part somewhere else.
 - **License.** Free for personal use and for developers who work alone, also for apps that they sell. If your user works for a company, it needs a [paid license](https://github.com/zhinea/tinydroid#license). Say so before you download it.
@@ -86,13 +88,18 @@ In the app, `10.0.2.2` is the computer, as in the official emulator. If the app 
 
     adb reverse tcp:3000 tcp:3000
 
+To see what the app does when it loses its network:
+
+    adb shell svc wifi disable                  # stays off until you turn it on again
+    adb shell svc wifi enable
+
 ## Files of the app
 
     adb shell run-as org.example.app ls files
     adb shell run-as org.example.app cat shared_prefs/settings.xml
     adb shell pm clear org.example.app          # as after a fresh installation
 
-`run-as` works for debuggable apps.
+`run-as` works for every app that is installed.
 
 ## Without adb: one command
 
@@ -101,7 +108,7 @@ A script starts the device, does its work and ends. That is handy in a loop, bec
     ./tinydroid app-debug.apk --data /tmp/agent --no-stats --log 2 \
         --script "until MainActivity 20000; idle 5000; views; shot /tmp/a.png; mem"
 
-The log of the app is part of what it prints. Code 0 means that the script came to its end, not that the app is fine: look for `Crash(` in the output too. No other Tinydroid may be running. [All commands](api.md#scripts).
+The log of the app is part of what it prints. Code 0 means that the script came to its end, not that the app is fine: look for `Crash(` in the output too. With a `--data` folder of its own it does not matter whether another Tinydroid is running, except on Windows. [All commands](api.md#scripts).
 
 ## Stop
 
@@ -125,6 +132,6 @@ A block for the `AGENTS.md` of an app project, if your user wants one:
     - Connect: adb connect localhost:5555, then ANDROID_SERIAL=localhost:5555
     - Install and open: adb install -r APK, then adb shell am start -W -n PACKAGE/.ACTIVITY
     - Log: adb logcat -d -t 200. Screen: adb exec-out screencap -p > screen.png
-    - Only debuggable builds can be tapped and read. One device per computer.
+    - A second device: ./tinydroid --data FOLDER --serve 8081 --adb 5557 --net (not on Windows)
     - The computer is 10.0.2.2 in the app.
-    - Reference: https://github.com/zhinea/tinydroid/blob/main/docs/usage.md#developing-with-adb
+    - Reference: https://github.com/Gabo-div/tinydroid/blob/no-limits/docs/usage.md#developing-with-adb

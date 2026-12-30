@@ -19,7 +19,7 @@ Before you hand anything over, run `npm ci --ignore-scripts`, `npm run build` an
 - Tinydroid is not open source. It is free for personal use and for developers who work alone, and companies need a paid license. If one word is needed: source available.
 - 6 MB is an app that waits. Wherever it stands, 25 MB on average for apps in use has to be near.
 - Keep the notices: no connection with Google, and none with any token, coin or crypto community.
-- Say plainly, and never suggest a way around: one device per computer, no botting, no mass accounts, no cheating, input only into debuggable apps, no Google services, no root.
+- Say plainly, and never suggest a way around: one device for each folder with data, no botting, no mass accounts, no cheating, no Google services, no root.
 - No names of commercial apps. Short sentences, no em dashes, no emoji, no superlatives.
 
 ## Design

@@ -22,8 +22,8 @@ export const faq = [
   },
   {
     q: 'Can I run more than one, or automate apps?',
-    a: 'A computer runs one Tinydroid, and programs can tap, type and read the views only in apps that you are developing. Both are part of the source code, and no setting changes them.',
-    more: ['/docs/usage#one-device-per-computer', 'One device per computer'],
+    a: 'Yes. On Linux a computer runs several devices, each with a folder of its own for its data, and on Windows it runs one. Programs can tap, type and read the views in every app, over adb or with a script. Tinydroid must not be used for botting, mass account creation or cheating.',
+    more: ['/docs/usage#more-than-one-device', 'More than one device'],
   },
   {
     q: 'Does it send anything?',

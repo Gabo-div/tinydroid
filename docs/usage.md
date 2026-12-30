@@ -203,6 +203,7 @@ Each device needs a folder for its data and, if they are used in that way, ports
     ./tinydroid --serve 8081 --adb 5557 --net --data two
 
 - On Linux a folder has one device at a time, also when containers share it. A second start with the same one says which process has it, and ends with code 3.
+- A device runs in a container or a virtual machine like anywhere else. Its ports are open to that container or machine only, so in Docker they need `--network host`.
 - On Windows a computer still runs one device. A second start brings the open window to the front and hands it the APK or address that you wanted to open. If another version is open, it asks whether to close that one.
 - In a browser a second tab waits until the first one is closed.
 
@@ -250,7 +251,7 @@ To measure yourself, build Tinydroid and run `python3 tests/perf/memory.py`, or 
 
 ## Limitations
 
-- One app at a time. Nothing goes on in the background: jobs and alarms run while their app is open. So does what it notifies about: a dot beside the clock says that there is something, and pulling at the status bar shows it. A tool that drives an app from an app of its own does not work here for the same reason.
+- One app at a time. Nothing goes on in the background: jobs and alarms run while their app is open. So does what it notifies about: a dot beside the clock says that there is something, and pulling at the status bar shows it. Of the tools that drive an app from an app of their own, only those work whose [helper runs beside it](#developing-with-adb).
 - Games with an anti-cheat that checks what they run on are not supported.
 - An app has one process. A service that its manifest puts into a second one is not started; if the app binds to it, it runs in the same process. Only an app that wants several services of a kind at once, as Firefox does for its pages, gets something like a process for each.
 - Keyboards and wallpapers that apps bring along are not used.

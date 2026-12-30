@@ -622,6 +622,17 @@ def tools(d):
     d.eq('a mark beside the app', d.out(f'echo -n 0123abcd > /data/local/tmp/sky.{DEV}.sha1; cat /data/local/tmp/sky.{DEV}.sha1'), '0123abcd'); d.like('flutter run', '^Starting: ', d.out(f'am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -f 0x20000000 --ez enable-dart-profiling true --ez enable-checked-mode true --ez verify-entry-points true {A}')); d.like('flutter: memory', '^ +TOTAL ', d.out(f'dumpsys meminfo {DEV} -d')); d.says('flutter: a folder of the app', 0, '^cache$', 'shell', f'run-as {DEV} ls')
     # React Native
     d.eq('run-android', (d.a('reverse', 'tcp:8081', 'tcp:8081')[0], d.a('reverse', '--remove-all')[0]), (0, 0)); d.says('the menu for developers', 0, r'\A\Z', 'shell', 'input keyevent 82'); d.says('reload', 0, r'\A\Z', 'shell', 'input text "RR"')
+    # a link with a name that an app has for itself: it opens that app, whatever is there
+    link = lambda p, x: f"am start -a android.intent.action.VIEW -d '{p}://{x}'"
+    def goes(what, x): d.ok(f'{what}: it opens its app', d.front(REL), d.out('dumpsys window | grep mCurrentFocus')); d.hears(f'{what}: that gets the link', f'^link {re.escape(REL)}://{x}$')
+    d.out(f'am force-stop {DEV}; am force-stop {REL}'); d.front(HOME); d.says('a link on the home screen', 0, rf'\AStarting: Intent {{ act=android.intent.action.VIEW dat={REL}://', 'shell', link(REL, 'home')); goes('on the home screen', 'home')
+    d.says('in the app itself', 0, '^Starting: ', 'shell', link(REL, 'here')); goes('in the app itself', 'here'); d.open(DEV); d.says('in another app', 0, '^Starting: ', 'shell', link(REL, 'there')); goes('in another app', 'there')
+    d.open(DEV, '--es do knows --es url', f'{REL}://from'); d.hears('an app does not see who takes it', '^knows false$'); d.out(f'am start -n {A} --es do goes --es url {REL}://from'); goes('one that an app opens', 'from')
+    d.open(DEV); d.eq('who opens it', d.out(f'cmd package resolve-activity --brief -a android.intent.action.VIEW -d {REL}://x').split('\n')[-1:], [f'{REL}/{DEV}.Main']); d.like('all who do', f'^    {REL}/{DEV}.Main$', d.out(f'cmd package query-activities --brief -a android.intent.action.VIEW -d {REL}://x'))
+    d.says('one that nobody opens', 1, 'unable to resolve Intent', 'shell', link('no.such', 'x')); d.ok('and the app is still there', d.front(DEV))
+    # (the tests that somebody else has signed have the pages of the app, and its links as well)
+    d.open(REL); d.says('two that open it', 0, '^Starting: ', 'shell', link(DEV, 'x')); two = lambda: (lambda s: 'Open with' in s and re.findall(r'text="Dev"[^>]*bounds="\[(\d+),(\d+)\]', s))(d.out('uiautomator dump /dev/tty')); b = d.until(lambda: len(two() or '') == 2 and two())
+    if d.ok('somebody has to say which', b, d.out('uiautomator dump /dev/tty')): d.sh('input tap {} {}'.format(*b[0])); d.ok('and that one opens', d.until(lambda: d.out(f'pidof {DEV}; pidof id.tinydroid.other') == '4321'), d.out('ps -A | grep 4321')); d.hears('with the link', f'^link {re.escape(DEV)}://x$')
     # an app in parts: a base, and later one that is added
     r = subprocess.run(['bash', f'{HERE}/tests/split/build.sh', f'{d.dir}/parts'], capture_output=True, text=True); S = f'{d.dir}/parts/'; d.says('install-multiple', 0, '^Success$', 'install-multiple', *(S + x for x in ('base.apk', 'config.arm64_v8a.apk', 'config.in.apk'))); d.says('one more part', 0, '^Success$', 'install-multiple', '-p', 'id.tinydroid.split', S + 'feature.apk'); d.eq('all of them are there', len(d.out('pm path id.tinydroid.split').split('\n')), 4)
     d.says('uninstall', 0, r'\ASuccess\Z', 'uninstall', 'id.tinydroid.split'); d.says('uninstall again', 1, '^Failure \\[DELETE_FAILED_INTERNAL_ERROR\\]$', 'uninstall', 'id.tinydroid.split')
@@ -858,7 +869,7 @@ def change(d):
     """A command that comes while one app makes way for the next: what was asked for last is what opens, and whoever has asked hears so"""
     start = lambda p, *a: ' '.join(('am start', *a, f'-n {p}/id.tinydroid.dev.Main')); gohome = 'am start -a android.intent.action.MAIN -c android.intent.category.HOME'
     stop, x = f'am force-stop {DEV}', '/data/local/tmp/x.apk'; d.a('push', APK['dev'], x)
-    for c, p in ((f'{stop}; {start(REL)}', REL), (f'{stop} & {start(REL)} & wait', REL), (f'{stop}; am start -a android.intent.action.VIEW -d dev://there -p {REL}', REL), (f'{stop}; {start(DEV, "-S")}', DEV), (f'pm clear {DEV}; monkey -p {REL} -c android.intent.category.LAUNCHER 1', REL),
+    for c, p in ((f'{stop}; {start(REL)}', REL), (f'{stop} & {start(REL)} & wait', REL), (f'{stop}; am start -a android.intent.action.VIEW -d dev://there -p {REL}', REL), (f'{stop}; am start -a android.intent.action.VIEW -d {REL}://there', REL), (f'{stop}; {start(DEV, "-S")}', DEV), (f'pm clear {DEV}; monkey -p {REL} -c android.intent.category.LAUNCHER 1', REL),
                  (f'pm install -r {x} && {start(DEV)}', DEV), (f'{start(REL)}; {gohome}', HOME), (f'{start(REL)}; {stop}', REL), (f'input keyevent 3; {start(DEV)}', DEV)):
         d.open(DEV); d.says(f'answered: {c}', 0, '^done$', 'shell', f'{c}; echo done')
         # (it is there, and nothing comes after it)

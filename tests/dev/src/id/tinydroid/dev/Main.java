@@ -38,6 +38,7 @@ public class Main extends Activity {
     }
     @Override protected void onNewIntent(Intent i) {
         String what = i.getStringExtra("do");
+        if (i.getData() != null) say("link " + i.getData());
         if (what != null) new Thread(() -> { try { act(what, i); } catch (Throwable e) { say(what + ": " + e); } }).start();
     }
     private static byte[] all(InputStream i) throws IOException { ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[65536]; for (int n; (n = i.read(b)) > 0; ) o.write(b, 0, n); return o.toByteArray(); }
@@ -63,6 +64,9 @@ public class Main extends Activity {
             case "get": { HttpURLConnection h = (HttpURLConnection) new URL(i.getStringExtra("url")).openConnection(); h.setConnectTimeout(5000); say("got " + i.getStringExtra("tag") + ' ' + sum(all(h.getInputStream()))); break; }
             // does it know this package, and could it open it?
             case "sees": { android.content.pm.PackageManager m = getPackageManager(); boolean y; try { m.getPackageInfo(i.getStringExtra("pkg"), 0); y = true; } catch (android.content.pm.PackageManager.NameNotFoundException e) { y = false; } say("sees " + (m.getLaunchIntentForPackage(i.getStringExtra("pkg")) != null) + ' ' + y); break; }
+            // a link: does it know who opens it, and off it goes
+            case "knows": say("knows " + (new Intent(Intent.ACTION_VIEW, Uri.parse(i.getStringExtra("url"))).resolveActivity(getPackageManager()) != null)); break;
+            case "goes": startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(i.getStringExtra("url")))); break;
             // so many bytes there and back
             case "send": {
                 byte[] b = new byte[i.getIntExtra("n", 100)];

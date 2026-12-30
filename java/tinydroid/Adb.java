@@ -468,7 +468,7 @@ final class Adb {
                 ArrayList<ComponentName> l = new ArrayList<>();
                 // of the apps that are not here only the first page is known
                 if (Intent.ACTION_MAIN.equals(i.getAction()) && i.hasCategory(Intent.CATEGORY_LAUNCHER)) { for (Apps.App x : known()) if (!x.system && !x.main.isEmpty() && (q == null || q.equals(x.pkg))) l.add(new ComponentName(x.pkg, x.main)); }
-                else for (Object x : Pm.get().queryIntentActivities(i, i.getType(), 0, 0).getList()) l.add(((ResolveInfo) x).activityInfo.getComponentName());
+                else for (ResolveInfo x : Pm.get().activities(i, i.getType(), 0, true)) l.add(x.activityInfo.getComponentName());
                 boolean names = f.contains("--components");
                 if (l.isEmpty()) o.append("No activities found\n");
                 else if (!names) o.append(l.size()).append(" activities found:\n");
@@ -481,7 +481,7 @@ final class Adb {
                 ComponentName n = null;
                 Apps.App x = q == null ? null : find(q);
                 if (x != null && !x.main.isEmpty() && (i.getComponent() == null || x.main.equals(i.getComponent().getClassName()))) n = new ComponentName(x.pkg, x.main);
-                else { ResolveInfo ri = Pm.get().resolveIntent(i, i.getType(), 0x10000, 0); if (ri != null) n = new ComponentName(ri.activityInfo.packageName, ri.activityInfo.name); }
+                else { ResolveInfo ri = Pm.get().resolve(i, i.getType(), 0x10000, true); if (ri != null) n = new ComponentName(ri.activityInfo.packageName, ri.activityInfo.name); }
                 if (n == null) { o.append("No activity found\n"); return 0; }
                 found(n, "", f);
                 return 0;

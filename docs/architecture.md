@@ -316,7 +316,7 @@ There is no database of packages: `Pm.java` reads manifests straight from the AP
 
 `Installer.java` serves `PackageInstaller` sessions. What an app hands in is checked (complete, signature, processor, version), then `Install.java` asks the user. An app hears the truth about who has installed it.
 
-When several activities take an intent equally well, `Pm.resolveIntent` answers with `ResolverActivity`, and `Atm` shows the sheet of `Share.java`.
+When several activities take an intent equally well, `Pm.resolveIntent` answers with `ResolverActivity`, and `Atm` shows the sheet of `Share.java`. A link that apps have for themselves, such as `shop://cart`, is looked up in the other apps as well if the one in front does not take it (`Apps.links`): their filters lie next to what else is known about them, so none of them is opened for that. Pages are for the browser of the computer.
 
 ### Work for later, accounts, permissions
 

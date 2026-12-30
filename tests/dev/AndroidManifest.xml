@@ -13,6 +13,12 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="id.tinydroid.dev" />
+            </intent-filter>
         </activity>
         <activity android:name="id.tinydroid.dev.Main$Secret" />
         <receiver android:name="id.tinydroid.dev.Main$Hears" android:exported="true" />

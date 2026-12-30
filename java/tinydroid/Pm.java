@@ -419,7 +419,9 @@ public abstract class Pm extends IPackageManager.Stub {
         public ComponentInfo info(PackageParser.Provider c) { return c.info; }
         public ResolveInfo make(PackageParser.Provider c, int f) { ResolveInfo r = new ResolveInfo(); r.providerInfo = PackageParser.generateProviderInfo(c, f | 0x200, st, 0); return r; }
     };
-    List<ResolveInfo> activities(Intent i, String type, int flags) {
+    List<ResolveInfo> activities(Intent i, String type, int flags) { return activities(i, type, flags, sees()); }
+    /** `links`: also those that open one in another app. Whoever asks has to be allowed to see it, whoever goes there has not. */
+    List<ResolveInfo> activities(Intent i, String type, int flags, boolean links) {
         ArrayList<ResolveInfo> l = new ArrayList<>();
         String s = Store.answers(i, type);
         if (s != null) { ResolveInfo r = new ResolveInfo(); r.activityInfo = Store.screen(s); r.match = 0x108000; r.isDefault = r.system = true; l.add(r); }
@@ -429,6 +431,7 @@ public abstract class Pm extends IPackageManager.Stub {
         // pages of the Play Store, for apps that ask first whether anybody shows them
         if (l.isEmpty() && Install.play(i) != null) { ResolveInfo r = new ResolveInfo(); r.activityInfo = Store.screen("tinydroid.Install"); r.match = 0x108000; r.isDefault = r.system = true; l.add(r); }
         if (l.isEmpty() || Intent.ACTION_MAIN.equals(i.getAction())) if (sees()) others(i, l);
+        if (l.isEmpty() && links && i.getComponent() == null) for (Apps.Door d : Apps.links(i, type)) if (i.getPackage() == null || i.getPackage().equals(d.app.pkg)) { ResolveInfo r = new ResolveInfo(); r.activityInfo = Apps.info(d.app); r.activityInfo.name = d.name; r.match = 0x208000; r.nonLocalizedLabel = d.label; r.isDefault = true; l.add(r); }
         // pages are for the browser of the computer: whoever looks for one before he opens a page finds it
         if (l.isEmpty() && Intent.ACTION_VIEW.equals(i.getAction()) && i.getComponent() == null && (i.getPackage() == null || i.getPackage().equals("android")) && ("https".equals(i.getScheme()) || "http".equals(i.getScheme()))) {
             ResolveInfo r = new ResolveInfo(); r.activityInfo = Store.screen(WEB); r.activityInfo.nonLocalizedLabel = tr("Browser on the computer"); r.match = 0x208000; r.isDefault = r.system = true;
@@ -441,7 +444,7 @@ public abstract class Pm extends IPackageManager.Stub {
         return l;
     }
     /** Who takes it, apart from the sheet and the browser of the computer: those are for Atm.start */
-    ResolveInfo someone(Intent i, String type, int flags) { ResolveInfo r = resolveIntent(i, type, flags, 0); return r != null && i.getComponent() == null && (r.activityInfo.name.equals(WEB) || r.activityInfo.name.equals(PAGE) || r.activityInfo.name.equals("tinydroid.Share")) ? null : r; }
+    ResolveInfo someone(Intent i, String type, int flags) { ResolveInfo r = resolve(i, type, flags, true); return r != null && i.getComponent() == null && (r.activityInfo.name.equals(WEB) || r.activityInfo.name.equals(PAGE) || r.activityInfo.name.equals("tinydroid.Share")) ? null : r; }
     /** Is this a page of the settings that every phone with Android 11 has? Apps ask before they offer to go there, and some do not work on without one. */
     static boolean settings(String a) {
         if (a == null || !a.startsWith("android.settings.")) return "com.android.settings.TTS_SETTINGS".equals(a) || Intent.ACTION_POWER_USAGE_SUMMARY.equals(a);
@@ -488,8 +491,9 @@ public abstract class Pm extends IPackageManager.Stub {
     public ParceledListSlice queryIntentContentProviders(Intent i, String type, int flags, int user) { ArrayList<ResolveInfo> l = new ArrayList<>(); if (app != null) find(app.providers, i, type, flags, l, prv); if ("android.content.action.DOCUMENTS_PROVIDER".equals(i.getAction()) && i.getPackage() == null) { ResolveInfo r = new ResolveInfo(); r.providerInfo = Store.info(Store.DOCS); l.add(r); } return new ParceledListSlice<>(l); }
     /** Whoever takes it. Several that are equally good: then it is the page that asks which one, by the name that it has on a phone */
     static final String WHICH = "com.android.internal.app.ResolverActivity";
-    public ResolveInfo resolveIntent(Intent i, String type, int flags, int user) {
-        List<ResolveInfo> l = activities(i, type, flags);
+    public ResolveInfo resolveIntent(Intent i, String type, int flags, int user) { return resolve(i, type, flags, sees()); }
+    ResolveInfo resolve(Intent i, String type, int flags, boolean links) {
+        List<ResolveInfo> l = activities(i, type, flags, links);
         if (l.isEmpty()) return null;
         ResolveInfo r = l.get(0), n = l.size() > 1 && i.getComponent() == null ? l.get(1) : null;
         if (n == null || r.system || r.priority != n.priority || r.isDefault != n.isDefault) return r;

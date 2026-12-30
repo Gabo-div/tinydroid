@@ -172,7 +172,7 @@ The port is open to this computer only, and it does not ask for a key. If an adb
 | Ports | `forward`, `reverse` |
 | Log | `logcat` with the usual formats and filters, `-d`, `-c`, `-t`, `-T`, `-e`, `-m`, `--pid`, `-b crash` |
 | Pictures | `exec-out screencap -p`, of any app. Windows with `FLAG_SECURE` are black. |
-| Activities | `shell am start` with `-W`, `-S`, `-n`, `-a`, `-d` and extras, `am force-stop`, `am broadcast`, `am start-service` for the app in front |
+| Activities | `shell am start` with `-W`, `-S`, `-n`, `-a`, `-d` and extras, `am force-stop`, `am broadcast`, `am start-service` for the app in front. A link that an app has for itself (`-d shop://cart`) opens that app, whatever is in front. A web page opens in the browser of the computer |
 | Tests | `shell am instrument -w`, also with `-r`, `-m` and `-e`, if the test is signed with the same key as the app. A helper that tests nobody but itself and works with `UiAutomation`, as [Maestro](https://maestro.dev) and other tools bring one along, runs beside the app in front, and beside the next one if somebody calls it at a port |
 | Packages | `shell pm list packages`, `path`, `clear`, `grant`, `revoke`, `resolve-activity --brief` |
 | Input and views | `shell input`, `uiautomator dump`, `monkey`. With a count of 1, `monkey` only opens an app. `ime set` chooses a keyboard that a helper brings, to write what no key has |

@@ -10,7 +10,9 @@ import android.util.DisplayMetrics;
 import java.io.*;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
+import java.util.Set;
 
 import static tinydroid.Sys.tr;
 
@@ -95,24 +97,35 @@ public final class Apps {
 
     // ---- what apps take from each other ----
     static final class Door { App app; String name, label; }
-    /** The filters for things that are sent or opened lie next to what else is known about an app, read when somebody shares. */
+    interface Which { boolean is(PackageParser.Activity x, IntentFilter i); }
+    /** Has an app this link for itself? Pages are for the browser of the computer, and files for the sheet. */
+    private static boolean own(String scheme) { return scheme != null && !Arrays.asList("http", "https", "content", "file").contains(scheme); }
+    /** The filters for things that are sent or opened, and those for links, lie next to what else is known about an app, read when somebody shares or opens one. */
     private static void doors(String file, PackageParser.Package p) {
+        doors(file, ".act", p, (x, i) -> i.hasAction(Intent.ACTION_SEND) || i.hasAction(Intent.ACTION_SEND_MULTIPLE) || i.hasAction(Intent.ACTION_EDIT) || i.hasAction(Intent.ACTION_VIEW) && (i.countDataSchemes() == 0 || i.hasDataScheme("content") || i.hasDataScheme("file")));
+        doors(file, ".link", p, (x, i) -> { if (x.info.exported && i.hasAction(Intent.ACTION_VIEW)) for (int k = 0; k < i.countDataSchemes(); k++) if (own(i.getDataScheme(k))) return true; return false; });
+    }
+    private static void doors(String file, String ext, PackageParser.Package p, Which w) {
         android.os.Parcel q = android.os.Parcel.obtain();
         ArrayList<Object[]> l = new ArrayList<>();
-        for (PackageParser.Activity x : p.activities) for (IntentFilter i : x.intents) if (x.info.enabled && i.hasCategory(Intent.CATEGORY_DEFAULT) && (i.hasAction(Intent.ACTION_SEND) || i.hasAction(Intent.ACTION_SEND_MULTIPLE) || i.hasAction(Intent.ACTION_EDIT) || i.hasAction(Intent.ACTION_VIEW) && (i.countDataSchemes() == 0 || i.hasDataScheme("content") || i.hasDataScheme("file")))) l.add(new Object[] { x, i });
+        for (PackageParser.Activity x : p.activities) for (IntentFilter i : x.intents) if (x.info.enabled && i.hasCategory(Intent.CATEGORY_DEFAULT) && w.is(x, i)) l.add(new Object[] { x, i });
         q.writeInt(l.size());
         for (Object[] o : l) { PackageParser.Activity x = (PackageParser.Activity) o[0]; q.writeString(x.info.name); q.writeString(x.info.nonLocalizedLabel == null ? "" : x.info.nonLocalizedLabel.toString()); ((IntentFilter) o[1]).writeToParcel(q, 0); }
-        write(new File(DIR, key(file) + ".act"), q.marshall());
+        write(new File(DIR, key(file) + ext), q.marshall());
         q.recycle();
     }
     /** Components of other apps that take this; `name` is what the data is called. */
     static List<Door> doors(Intent i, String type, String name) {
-        ArrayList<Door> l = new ArrayList<>();
         String act = String.valueOf(i.getAction());
-        android.net.Uri u = act.startsWith(Intent.ACTION_SEND) ? null : android.net.Uri.parse("content://" + Store.DOCS + "/document/primary%3A" + android.net.Uri.encode(name));
+        return doors(".act", act, type, act.startsWith(Intent.ACTION_SEND) ? null : android.net.Uri.parse("content://" + Store.DOCS + "/document/primary%3A" + android.net.Uri.encode(name)), null);
+    }
+    /** And those that open this link */
+    static List<Door> links(Intent i, String type) { return own(i.getScheme()) ? doors(".link", String.valueOf(i.getAction()), type, i.getData(), i.getCategories()) : Collections.emptyList(); }
+    private static List<Door> doors(String ext, String act, String type, android.net.Uri u, Set<String> cats) {
+        ArrayList<Door> l = new ArrayList<>();
         for (App a : list()) {
             if (a.home || a.pkg.equals(Pm.get().app.packageName)) continue;
-            File f = new File(DIR, key(a.file) + ".act");
+            File f = new File(DIR, key(a.file) + ext);
             android.os.Parcel p = android.os.Parcel.obtain();
             try {
                 if (!f.exists()) doors(a.file, new PackageParser().parsePackage(new File(a.file), 0));
@@ -124,7 +137,7 @@ public final class Apps {
                     IntentFilter x = IntentFilter.CREATOR.createFromParcel(p);
                     boolean twice = false;
                     for (Door o : l) twice |= o.app == a && o.name.equals(d.name);
-                    if (!twice && x.match(act, type, u == null ? null : "content", u, null, "tinydroid") >= 0) l.add(d);
+                    if (!twice && x.match(act, type, u == null ? null : u.getScheme(), u, cats, "tinydroid") >= 0) l.add(d);
                 }
             } catch (Exception e) { android.util.Log.w("tinydroid", "filters of " + a.pkg + ": " + e); } finally { p.recycle(); }
         }
@@ -259,7 +272,7 @@ public final class Apps {
     /** What is known about a file is not true any more. */
     static void forget(App a) { lost(a.file); }
     /** What is known about an app that is not there any more, or not as it was */
-    static void lost(String file) { for (String e : new String[] { ".txt", ".png", ".ram", ".end", ".act", ".from", ".now" }) new File(DIR, key(file) + e).delete(); }
+    static void lost(String file) { for (String e : new String[] { ".txt", ".png", ".ram", ".end", ".act", ".link", ".from", ".now" }) new File(DIR, key(file) + e).delete(); }
     public static void remove(App a) {
         clear(a);
         rm(new File("/data/app-lib/" + a.pkg));

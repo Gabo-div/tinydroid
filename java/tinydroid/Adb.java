@@ -285,7 +285,7 @@ final class Adb {
                 String p = a[a.length - 1];
                 if (a.length < 3) return fail("Error: Argument expected after \"" + c + "\"");
                 if (!c.equals("kill")) Apps.rm(Apps.state(p));
-                Realm.stop(p);
+                later = Realm.stop(p, () -> done(0));
                 if (p.equals(cur) && !Pm.get().home() && !c.equals("kill")) Atm.get().over();
                 return 0;
             }
@@ -447,10 +447,11 @@ final class Adb {
                 if (x == null) { o.append("Failure [DELETE_FAILED_INTERNAL_ERROR]\n"); return 1; }
                 if (x.system) { o.append("Failure [DELETE_FAILED_INTERNAL_ERROR: part of the system]\n"); return 1; }
                 boolean front = x.pkg.equals(Pm.get().app.packageName);
-                Realm.stop(x.pkg);
+                Realm.stop(x.pkg, null);
                 if (f.contains("-k")) { Apps.rm(new File("/data/app-lib/" + x.pkg)); Apps.forget(x); Apps.rm(new File(x.file)); } else Apps.remove(x);
                 o.append("Success\n");
                 if (front || Pm.get().home()) Atm.get().over();
+                later = Realm.stop(x.pkg, () -> done(0));
                 return 0;
             }
             case "clear": {

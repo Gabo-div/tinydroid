@@ -139,7 +139,7 @@ public abstract class Pm extends IPackageManager.Stub {
         return p != null && (p.applicationInfo.targetSdkVersion < 30 || p.requestedPermissions.contains("android.permission.QUERY_ALL_PACKAGES") || g == null && home());
     }
     /** Something happened to this app. */
-    void changed(String n) { Realm.stop(n); if (app == null || !n.equals(app.packageName)) pkgs.remove(n); }
+    void changed(String n) { Realm.stop(n, null); if (app == null || !n.equals(app.packageName)) pkgs.remove(n); }
     /** Where the files of another app lie: on a phone none of these is missing, and apps that list what is installed make a File of each */
     static void place(ApplicationInfo a, String file) {
         a.sourceDir = a.publicSourceDir = file;

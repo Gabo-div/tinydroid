@@ -44,6 +44,8 @@ final class Realm {
     /** Null until it can be asked for something */
     IApplicationThread app;
     private volatile boolean over;
+    /** What the main thread of the app does when nothing is left of these tests: whoever waits for their end hears of it. */
+    private final ArrayList<Runnable> after = new ArrayList<>();
     private boolean ready;
     private ClassLoader loader;
     /** (its main thread knows this only as long as somebody else holds it) */
@@ -51,7 +53,7 @@ final class Realm {
     private int hands;
     private final ThreadPoolExecutor pool = new ThreadPoolExecutor(0, Integer.MAX_VALUE, 10, TimeUnit.SECONDS, new SynchronousQueue<>(), this::hand);
 
-    private Realm(int n, String name, Probe guest) { this.n = n; this.name = name; this.guest = guest; pid = pid(n); }
+    private Realm(int n, String name, Probe guest) { this.n = n; this.name = name; this.guest = guest; pid = pid(n); if (guest != null) after.add(guest::gone); }
 
     /** The current thread is the main thread of a new one. The answer is its number. */
     private static native int begin(String name);
@@ -89,22 +91,28 @@ final class Realm {
             int n;
             synchronized (all) {
                 first();
-                while (stop(p.on.packageName)) try { all.wait(); } catch (InterruptedException e) { }
+                while (stop(p.on.packageName, null)) try { all.wait(); } catch (InterruptedException e) { }
                 n = enroll(p.on.processName, p);
             }
             run(n, p.on.processName);
         }, p.on.processName).start();
     }
-    /** Tests of this package are to end. False: there are none any more */
-    static boolean stop(String pkg) {
-        boolean any = false;
-        synchronized (all) { for (Realm r : all) if (r != null && !r.over && r.guest != null && r.guest.on.packageName.equals(pkg)) { any = true; android.os.Process.killProcess(r.pid); } }
-        return any;
+    /** Those of this package, until nothing is left of them, null: there are none */
+    private static Realm tests(String pkg) { for (Realm r : all) if (r != null && r.guest != null && r.guest.on.packageName.equals(pkg)) return r; return null; }
+    /** Tests of this package are to end, and when nothing is left of them the main thread of the app does this (or null). False: there are none, and nobody does it */
+    static boolean stop(String pkg, Runnable then) {
+        synchronized (all) {
+            Realm r = tests(pkg);
+            if (r == null) return false;
+            if (then != null) r.after.add(then);
+            if (!r.over) android.os.Process.killProcess(r.pid);
+            return true;
+        }
     }
     /** The packages whose tests are there now */
     static List<String> helpers() { synchronized (all) { ArrayList<String> l = new ArrayList<>(); for (Realm r : all) if (r != null && !r.over && r.app != null && r.guest != null) l.add(r.guest.on.packageName); return l; } }
     /** Where those of this package are, null: nowhere */
-    static Realm helper(String pkg) { synchronized (all) { for (Realm r : all) if (r != null && !r.over && r.app != null && r.guest != null && r.guest.on.packageName.equals(pkg)) return r; return null; } }
+    static Realm helper(String pkg) { synchronized (all) { Realm r = tests(pkg); return r == null || r.over || r.app == null ? null : r; } }
     /** The tests that the current thread belongs to, null: it belongs to the app */
     static Probe guest() { int n = now(); if (n == 0) return null; synchronized (all) { return all.get(n).guest; } }
     /** The class loader of the app, also while its Application is being made */
@@ -183,16 +191,21 @@ final class Realm {
     private static void gone(int n) {
         Realm r;
         synchronized (all) { r = all.get(n); }
-        if (r.guest != null) { Access.get().left(n); r.guest.gone(); }
-        synchronized (all) { r.guest = null; r.over = true; if (r.app == null) next = null; all.notifyAll(); }
-        if (r.app == null) return;
-        Log.i("tinydroid", "process " + r.name + " (" + r.pid + ") has ended");
-        r.ready();
+        if (r.guest != null) Access.get().left(n);
+        synchronized (all) { r.over = true; if (r.app == null) next = null; all.notifyAll(); }
+        if (r.app != null) r.bury();
+        // (what others make of its end waits for the main thread, and this comes behind it)
+        if (r.guest != null) new Handler(Boot.looper).post(() -> { synchronized (all) { r.guest = null; all.notifyAll(); } for (Runnable x : r.after) x.run(); });
+    }
+    /** Everybody hears that it is over, and what it had goes. */
+    private void bury() {
+        Log.i("tinydroid", "process " + name + " (" + pid + ") has ended");
+        ready();
         ArrayList<Far> l = new ArrayList<>();
-        synchronized (far) { for (WeakReference<Far> f : far.values()) { Far x = f.get(); if (x != null && x.at == r) l.add(x); } }
+        synchronized (far) { for (WeakReference<Far> f : far.values()) { Far x = f.get(); if (x != null && x.at == this) l.add(x); } }
         for (Far x : l) x.mourn();
-        Am.get().gone(r);
-        r.app = null; r.apk = null; r.loader = null;
+        Am.get().gone(this);
+        app = null; apk = null; loader = null;
         clear(n);
     }
     private static void clear(int n) { if (!clean(n)) new Handler(Boot.looper).postDelayed(() -> clear(n), 1000); }

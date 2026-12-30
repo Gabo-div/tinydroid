@@ -165,6 +165,8 @@ public class Main extends Activity {
                 say("held " + n);
                 break;
             }
+            // for two seconds its main thread has the next thing to do before it is through with one
+            case "busy": { android.os.Handler h = new android.os.Handler(getMainLooper()); for (int k = 0; k < 80; k++) h.post(() -> android.os.SystemClock.sleep(25)); say("busy " + i.getStringExtra("tag")); break; }
             case "installer": say("installer " + getPackageManager().getInstallerPackageName(getPackageName())); break;
             default: say(what + "?");
         }

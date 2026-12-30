@@ -175,9 +175,10 @@ The port is open to this computer only, and it does not ask for a key. If an adb
 | Log | `logcat` with the usual formats and filters, `-d`, `-c`, `-t`, `-T`, `-e`, `-m`, `--pid`, `-b crash` |
 | Pictures | `exec-out screencap -p`, of any app. Windows with `FLAG_SECURE` are black. |
 | Activities | `shell am start` with `-W`, `-S`, `-n`, `-a`, `-d` and extras, `am force-stop`, `am broadcast`, `am start-service` for the app in front |
-| Tests | `shell am instrument -w`, also with `-r`, `-m` and `-e`, if the test is signed with the same key as the app |
+| Tests | `shell am instrument -w`, also with `-r`, `-m` and `-e`, if the test is signed with the same key as the app. A helper that tests nobody but itself and works with `UiAutomation`, as tools bring one along, runs beside the app in front |
 | Packages | `shell pm list packages`, `path`, `clear`, `grant`, `revoke`, `resolve-activity --brief` |
 | Input and views | `shell input`, `uiautomator dump`, `monkey`, for debuggable apps. With a count of 1, `monkey` only opens an app, and that works for any. |
+| Films | `shell screenrecord`, and tools that bring version 4 of the server of scrcpy along: they get the picture of any app, and send input to debuggable ones. There is no sound |
 | State | `shell dumpsys` with `activity`, `battery`, `diskstats`, `display`, `meminfo`, `package`, `window`; `settings`, `appops`, `content`, `getprop` |
 | Shell | pipes, loops, variables, and about a hundred Unix commands. `adb shell toybox` prints their names. |
 
@@ -195,8 +196,8 @@ The port is open to this computer only, and it does not ask for a key. If an adb
 - A debugger. There is no JDWP: "Run" in Android Studio works, "Debug" does not.
 - `adb root`, `adb remount` and `adb tcpip`. There is no root, the system is read-only, and nobody but this computer can connect.
 - `input`, `uiautomator` and `monkey` with more than one event in a released app. They end with an error that says so.
-- `screenrecord`, `bugreport`, `pm disable` and `pm hide`.
-- A test that drives other apps from an app of its own, because one app is alive at a time.
+- `bugreport`, `pm disable` and `pm hide`.
+- A test that drives other apps from an app of its own, because one app is alive at a time. Only a helper as in the table above can do that.
 
 ## Network addresses
 

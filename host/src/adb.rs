@@ -52,10 +52,12 @@ impl Adb {
             if !moved || start.elapsed().as_millis() >= 8 || !m.vm.ext.fw.cmds.is_empty() { return if any { 0 } else { next }; }
         }
     }
-    /// Something is to take the place of this process. Whoever has asked a helper beside the app for what has led to that hears first that it is done.
+    /// Something is to take the place of this process. Whoever has asked Java for something hears first that it is done, and so does whoever has asked a helper beside
+    /// the app for what has led to that.
     pub fn answer(&mut self, m: &mut Machine) {
         let t = std::time::Instant::now();
-        while self.c.iter().any(|c| c.1.asked()) && m.vm.exit_code.is_none() && t.elapsed().as_millis() < 400 {
+        let within = |ms| t.elapsed().as_millis() < ms;
+        while m.vm.exit_code.is_none() && (within(1200) && (exec::asks(&m.vm) || self.c.iter().any(|c| c.1.asks())) || within(400) && self.c.iter().any(|c| c.1.asked())) {
             let d = m.step(8_000_000).min(self.pump(m));
             if d > 0 { self.sleep(d.min(10_000_000)); }
         }

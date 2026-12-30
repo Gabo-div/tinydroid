@@ -164,10 +164,16 @@ fn linked(o: &mut Opt) -> bool {
     let Some(u) = &o.link else { return true };
     match link::hand(&o.data, u) { Ok(None) => false, Ok(a) => { o.open = a; true } Err(()) => { eprintln!("nobody waits for this address"); false } }
 }
+/// What the next process opens in the end: this, unless a command that is answered before still wants something else.
+fn last(open: &str, m: &mut Machine, adb: &mut Option<adb::Adb>) -> String {
+    m.vm.ext.fw.next.get_or_insert_with(|| open.into());
+    if let Some(a) = adb { a.answer(m); }
+    m.vm.ext.fw.next.take().unwrap_or_default()
+}
 /// Start over in the same process with another app. Nothing of the old one stays in memory.
 fn become_(open: &str, script: &str, age: f64, page: Option<&std::cell::RefCell<dyn serve::Front>>, m: &mut Machine, adb: &mut Option<adb::Adb>, talk: &mut Option<console::Talk>) -> ! {
     // (the device still draws here, so the page goes over after that)
-    if let Some(a) = adb { a.answer(m); }
+    let open: &str = &last(open, m, adb);
     tinydroid_core::hands::halt();
     if let Some(t) = talk { t.leave(); }
     let mut v: Vec<String> = ["--open", open, "--script", script, "--age"].iter().map(|x| x.to_string()).collect();
@@ -990,7 +996,7 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
     }
     let go = |to: &str, m: &mut Machine, adb: &mut Option<adb::Adb>| -> ! {
         let from = w::ms();
-        if let Some(a) = adb { a.answer(m); }
+        let to: &str = &last(to, m, adb);
         tinydroid_core::hands::halt();
         let mut v = vec!["--open".to_string(), to.into(), "--age".into(), t0.elapsed().as_secs_f64().to_string()];
         v.extend(same());

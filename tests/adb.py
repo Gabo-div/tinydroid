@@ -821,11 +821,27 @@ def record(d):
     d.ok('whoever waited has gone: so does it', gone(n), d.out('ps -A')); Shot(d, f).same('and the film is whole'); n = begins(); d.sh(f'kill -9 {n}'); d.ok('it can be ended at once', gone(n), d.out('ps -A'))
     for a, c, e in (('', 2, r'Must specify output file \(see --help\)\.'), (f'--size 12 {f}', 2, "Invalid size '12', must be width x height"), (f'--bit-rate 5 {f}', 2, r'Bit rate 5bps outside acceptable range \[100000,200000000\]'), (f'--time-limit 999 {f}', 2, r'Time limit 999s outside acceptable range \[1,180\]'), (f'--wow {f}', 2, 'unknown option -- wow'), ('/system/film.mp4', 1, "Unable to open '/system/film.mp4': Read-only file system")): d.says(f'no: screenrecord {a}', c, e, 'shell', f'screenrecord {a}')
     d.sh(f'rm -f {f}* {g}*')
+def change(d):
+    """A command that comes while one app makes way for the next: what was asked for last is what opens, and whoever has asked hears so"""
+    start = lambda p, *a: ' '.join(('am start', *a, f'-n {p}/id.tinydroid.dev.Main')); gohome = 'am start -a android.intent.action.MAIN -c android.intent.category.HOME'
+    stop, x = f'am force-stop {DEV}', '/data/local/tmp/x.apk'; d.a('push', APK['dev'], x)
+    for c, p in ((f'{stop}; {start(REL)}', REL), (f'{stop} & {start(REL)} & wait', REL), (f'{stop}; am start -a android.intent.action.VIEW -d dev://there -p {REL}', REL), (f'{stop}; {start(DEV, "-S")}', DEV), (f'pm clear {DEV}; monkey -p {REL} -c android.intent.category.LAUNCHER 1', REL),
+                 (f'pm install -r {x} && {start(DEV)}', DEV), (f'{start(REL)}; {gohome}', HOME), (f'{start(REL)}; {stop}', REL), (f'input keyevent 3; {start(DEV)}', DEV)):
+        d.open(DEV); d.says(f'answered: {c}', 0, '^done$', 'shell', f'{c}; echo done')
+        # (it is there, and nothing comes after it)
+        there = d.front(p); time.sleep(1); d.ok(f'{p} opens: {c}', there and d.front(p), d.out('ps -A | grep 4321; dumpsys window | grep mCurrentFocus'))
+    d.open(DEV); d.says('-W waits for it', 0, '^Status: ok$', 'shell', f'{stop}; {start(REL, "-W")}')
+    d.open(DEV); d.says('one that has just gone does not open', 1, r'Activity class \{.*\} does not exist\.', 'shell', f'pm uninstall {DEV}; {start(DEV)}'); d.ok('but the home screen', d.front(HOME), d.out('ps -A | grep 4321')); d.sh(f'pm install {x}'); d.open(DEV)
+    d.says('and by another connection: it stops', 0, '', 'shell', stop); d.says('it opens', 0, '^Starting: ', 'shell', start(DEV)); d.ok('it is there', d.front(DEV))
+    for _ in range(5):
+        d.open(DEV); s = d.out(f'input keyevent 3; n=0; while [ $n -lt 500 ]; do {start(REL)}; {start(DEV)}; n=$((n + 1)); done'); l = re.findall(r'^Starting: .* cmp=([\w.]+)/', s, re.M)
+        d.ok('the last one that it says it starts is there', l and d.front(l[-1]), f'{len(l)} times, the last one {l[-1:]}, and there is\n' + d.out('ps -A | grep 4321'))
+    d.sh(f'rm {x}')
 def decoder():
     """core/examples/avc.rs, which makes pictures of a stream"""
     if not getattr(decoder, 'at', None): subprocess.run(['cargo', 'build', '--profile', 'quick', '-q', '-p', 'tinydroid-core', '--example', 'avc'], cwd=HERE, check=True, capture_output=True); decoder.at = f'{HERE}/target/quick/examples/avc'
     return decoder.at
-PARTS = (quiet, hands, scripts, instrument, beside, shell, aside, installer, pictures, looks, film, record, network, wifi, streams, tools)
+PARTS = (quiet, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, looks, film, record, network, wifi, streams, tools)
 def helper():
     """tests/beside, as people get it"""
     o, src = f'{HERE}/target/beside.apk', f'{HERE}/tests/beside'

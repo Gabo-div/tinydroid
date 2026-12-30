@@ -399,6 +399,9 @@ async fn serve(cx: Cx, path: String, cwd: String, args: Vec<String>, env: Vec<St
 /// All that apps have started ends here, and the shell with them: another one is about to take the place of this one.
 pub fn end(m: &mut Machine) { leaves(m); let j = m.vm.ext.adb.as_mut().map(|s| std::mem::take(&mut s.jobs)); drop(j); }
 
+/// Does one of them wait for Java?
+pub fn asks(vm: &Vm) -> bool { vm.ext.adb.iter().flat_map(|s| &s.jobs).any(|p| p.cx.asks()) }
+
 // ---- what a shell lets go on beside itself (`&`) ----
 /// How it has ended, as in Proc
 pub type Code = Rc<Cell<Option<i32>>>;

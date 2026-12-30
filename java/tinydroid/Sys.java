@@ -46,6 +46,8 @@ public final class Sys {
     static native int[] screen();
     /** Ask the host for something: "home", "launch <package>", "title <text>", "ime 1". */
     public static native void host(String cmd);
+    /** Another process is about to come: what it opens is this now, as `host` would say it (null: what it was to open anyway). False: this one stays. */
+    public static native boolean rather(String cmd);
     /** A text that people read, in the language of the device. English stands in the code and is what the others are found by, in lang/. `{0}` is the place of the first of {with}, and
      *  `{0|file|files}` stands for the word that goes with this number (core/src/lang.rs). */
     public static String tr(String en, Object... with) { return text(en, true, with); }

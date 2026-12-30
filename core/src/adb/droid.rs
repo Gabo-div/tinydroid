@@ -417,6 +417,8 @@ async fn input(cx: &Cx, a: &[String], fd: &Fds) -> i32 {
     let v: Vec<f32> = a.get(k + 1..).unwrap_or(&[]).iter().filter_map(|x| x.parse().ok()).collect();
     let bad = async |s: &str| { fd.e.write(cx, s.as_bytes()).await; 255 };
     const MS: u64 = 1_000_000;
+    // the key that leaves the app does so before this has come to its end
+    let _asks = cx.0.asks.clone();
     // the process of an app that has just been opened does not know yet which one it is
     let end = cx.vm().host.now() + 10_000 * MS;
     while cx.vm().ext.fw.pkg.is_empty() && cx.vm().host.now() < end && !cx.leaving() { cx.sleep(10 * MS).await; }

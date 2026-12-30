@@ -35,7 +35,7 @@ pub const HELP: &str = "help";
 pub struct Side { pub log: log::Ring, /* the number of the last question to Java */ asked: u32, pub said: Vec<(u32, i32, String, String)>, /* who hears something before he has his answer, for as long as he waits */ live: Vec<(u32, Weak<RefCell<Vec<u8>>>)>, /* what apps have started, and what the shell has let go on beside itself */ pub jobs: Vec<exec::Proc>, asides: Vec<exec::Aside>, casts: Vec<Weak<scrcpy::Cast>> }
 impl Side { pub fn tell(&mut self, id: u32, b: &[u8]) { if let Some(l) = self.live.iter().find(|l| l.0 == id).and_then(|l| l.1.upgrade()) { l.borrow_mut().extend(b); } } }
 
-pub struct Shared { m: Cell<*mut Machine>, vm: Cell<*mut Vm>, /* questions to Java that the process of an app has, else None */ own: RefCell<Option<VecDeque<String>>>, /* nobody waits for the job who could ask Java for it */ loose: Cell<bool>, moved: Cell<bool>, wake: Cell<u64>, shut: RefCell<Vec<i32>>, /* its number, and whose child it is */ pid: Cell<(u32, u32)>, /* one that goes on beside a shell: its words, and since when it runs (1/100 s) */ line: RefCell<(Vec<String>, u64)>, /* signals that its programs hold back, and those that they do not hear */ mask: Cell<(u64, u64)>, leaving: Cell<bool>, /* a job that the process of an app has, but not in its own name: UiAutomation speaks for the shell */ shell: Cell<bool>, /* the job at hand goes on in the next process, with these words */ follow: RefCell<Option<Vec<String>>>, /* bytes that went where nobody waits, since the last turn */ lot: Cell<usize>, /* the terminal of a job that native code has started, the group that it belongs to there, and a signal for its program */ tty: RefCell<Option<Rc<crate::pty::Pty>>>, group: Cell<u32>, sig: Cell<u8>, /* how many programs of it have the terminal */ busy: Cell<u32>, /* it is one program and nothing else, which hears signals itself: those on their way to it, and those that it has been sent */ real: Cell<bool>, hits: Cell<u64>, sent: Cell<u64>, /* what its program has open beyond the first three: which one and what it is (Program::more), and where it leads */ more: RefCell<Vec<(String, sh::Io)>> }
+pub struct Shared { m: Cell<*mut Machine>, vm: Cell<*mut Vm>, /* questions to Java that the process of an app has, else None */ own: RefCell<Option<VecDeque<String>>>, /* nobody waits for the job who could ask Java for it */ loose: Cell<bool>, moved: Cell<bool>, wake: Cell<u64>, shut: RefCell<Vec<i32>>, /* its number, and whose child it is */ pid: Cell<(u32, u32)>, /* one that goes on beside a shell: its words, and since when it runs (1/100 s) */ line: RefCell<(Vec<String>, u64)>, /* signals that its programs hold back, and those that they do not hear */ mask: Cell<(u64, u64)>, leaving: Cell<bool>, /* a job that the process of an app has, but not in its own name: UiAutomation speaks for the shell */ shell: Cell<bool>, /* the job at hand goes on in the next process, with these words */ follow: RefCell<Option<Vec<String>>>, /* bytes that went where nobody waits, since the last turn */ lot: Cell<usize>, /* the terminal of a job that native code has started, the group that it belongs to there, and a signal for its program */ tty: RefCell<Option<Rc<crate::pty::Pty>>>, group: Cell<u32>, sig: Cell<u8>, /* how many programs of it have the terminal */ busy: Cell<u32>, /* it is one program and nothing else, which hears signals itself: those on their way to it, and those that it has been sent */ real: Cell<bool>, hits: Cell<u64>, sent: Cell<u64>, /* what its program has open beyond the first three: which one and what it is (Program::more), and where it leads */ more: RefCell<Vec<(String, sh::Io)>>, /* whoever waits for an answer of Java, or for the app to take in what he has sent it, has one of these */ asks: Rc<()> }
 #[derive(Clone)]
 pub struct Cx(Rc<Shared>);
 #[allow(clippy::mut_from_ref)]
@@ -77,7 +77,9 @@ impl Cx {
     /// So much was written, or read, without a wait: a turn for the device after each MiB
     pub async fn lot(&self, n: usize) { let n = self.0.lot.get() + n; self.0.lot.set(if n >= 1 << 20 { 0 } else { n }); if n >= 1 << 20 { self.turn().await; } }
     /// Ask the Java side; it answers with an exit code, output and complaints.
-    pub async fn java(&self, a: &[String]) -> (i32, String, String) { let id = self.number(); self.ask(id, a).await }
+    pub async fn java(&self, a: &[String]) -> (i32, String, String) { let (id, _asks) = (self.number(), self.0.asks.clone()); self.ask(id, a).await }
+    /// Does somebody wait for what comes in a moment?
+    fn asks(&self) -> bool { Rc::strong_count(&self.0.asks) > 1 }
     /// The same for something that takes long: what it says until then goes to `out` at once. The last one: has there been anything? The code is -1 if this process is
     /// about to be replaced and there is no answer yet.
     pub async fn hear(&self, a: &[String], out: &sh::Io) -> (i32, String, String, bool) {
@@ -185,7 +187,7 @@ pub struct Conn { cx: Cx, pub out: Vec<u8>, head: Vec<u8>, left: usize, cmd: (u3
 
 impl Conn {
     pub fn new() -> Conn {
-        let s = Shared { m: Cell::new(std::ptr::null_mut()), vm: Cell::new(std::ptr::null_mut()), own: Default::default(), loose: Default::default(), moved: Cell::new(false), wake: Cell::new(u64::MAX), shut: Default::default(), pid: Default::default(), line: Default::default(), mask: Default::default(), leaving: Cell::new(false), shell: Cell::new(false), follow: Default::default(), lot: Cell::new(0), tty: Default::default(), group: Cell::new(4321), sig: Default::default(), busy: Default::default(), real: Default::default(), hits: Default::default(), sent: Default::default(), more: Default::default() };
+        let s = Shared { m: Cell::new(std::ptr::null_mut()), vm: Cell::new(std::ptr::null_mut()), own: Default::default(), loose: Default::default(), moved: Cell::new(false), wake: Cell::new(u64::MAX), shut: Default::default(), pid: Default::default(), line: Default::default(), mask: Default::default(), leaving: Cell::new(false), shell: Cell::new(false), follow: Default::default(), lot: Cell::new(0), tty: Default::default(), group: Cell::new(4321), sig: Default::default(), busy: Default::default(), real: Default::default(), hits: Default::default(), sent: Default::default(), more: Default::default(), asks: Default::default() };
         Conn { cx: Cx(Rc::new(s)), out: vec![], head: vec![], left: 0, cmd: (0, 0, 0), body: vec![], up: false, ver: VERSION, max: 4096, streams: vec![], last: 0, later: vec![], rev: vec![], dead: false }
     }
     /// A connection that another process has made. `s` comes from `state`.
@@ -369,6 +371,8 @@ impl Conn {
     }
     /// Does somebody wait for the answer of an app, or of a helper beside it?
     pub fn asked(&self) -> bool { self.streams.iter().any(|s| s.job.is_some() && s.rx.asked.get() == Some(true)) }
+    /// Does a command wait for Java?
+    pub fn asks(&self) -> bool { self.cx.asks() }
     /// This process is about to be replaced: whoever waits for nothing in particular is to come to an end.
     pub fn leave(&mut self) { self.cx.0.leaving.set(true); }
     pub fn idle(&self) -> bool { self.streams.iter().all(|s| s.follow.is_some() && !s.busy && s.tx.q.borrow().is_empty()) && self.out.is_empty() }

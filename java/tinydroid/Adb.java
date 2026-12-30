@@ -262,7 +262,7 @@ final class Adb {
                 if (a.length < 3) return fail("Error: Argument expected after \"" + c + "\"");
                 if (!c.equals("kill")) Apps.rm(Apps.state(p));
                 Realm.stop(p);
-                if (p.equals(cur) && !Pm.get().home() && !c.equals("kill")) Sys.host("home");
+                if (p.equals(cur) && !Pm.get().home() && !c.equals("kill")) Atm.get().over();
                 return 0;
             }
             case "kill-all": return 0;
@@ -323,7 +323,7 @@ final class Adb {
             return 0;
         }
         Probe.SAID.delete();
-        Sys.host("open " + on.file + " " + i.setComponent(c).toUri(Intent.URI_INTENT_SCHEME));
+        now("open " + on.file + " " + i.setComponent(c).toUri(Intent.URI_INTENT_SCHEME));
         return 0;
     }
     /** The activity manager has said no (`why`), and what `am` makes of it, in the form that was asked for */
@@ -339,6 +339,17 @@ final class Adb {
         try { for (PackageParser.Activity x : new PackageParser().parsePackage(new File(p.file), 0).activities) if (x.info.name.equals(cls)) return true; } catch (Exception t) { }
         return false;
     }
+    private static void now(String c) { if (!Atm.get().rather(c)) Sys.host(c); }
+    /** What another process has to open for this. `to`: the app that it names; null: there is no app for it */
+    private static String other(Intent i, Apps.App to) {
+        if (i.getComponent() == null) {
+            if (i.hasCategory(Intent.CATEGORY_HOME)) return "home";
+            ResolveInfo r = Pm.get().someone(i, i.getType(), 0x10000);
+            if (r != null) to = Apps.find(r.activityInfo.packageName);
+            if (to != null && (r != null || !to.main.isEmpty())) i = new Intent(i).setClassName(to.pkg, r != null ? r.activityInfo.name : to.main); else to = null;
+        }
+        return to == null ? null : "open " + to.file + " " + i.toUri(Intent.URI_INTENT_SCHEME);
+    }
     private int start(Intent i) {
         Pm pm = Pm.get();
         String cur = pm.app.packageName;
@@ -348,7 +359,8 @@ final class Adb {
         String p = n != null ? n.getPackageName() : i.getPackage();
         Apps.App to = p == null ? null : Apps.find(p);
         if (n != null) {
-            boolean ok = p.equals(cur) ? pm.getActivityInfo(n, 0, 0) != null : to != null && has(to, n.getClassName());
+            // (one that makes way may be another version by now, or gone)
+            boolean ok = p.equals(cur) && (pm.home() || !Atm.get().going()) ? pm.getActivityInfo(n, 0, 0) != null : to != null && has(to, n.getClassName());
             if (!ok) return fail("Error type 3\nError: Activity class " + n.toShortString() + " does not exist.");
         } else if (p == null || p.equals(cur)) {
             ResolveInfo r = pm.resolveIntent(i, i.getType(), 0x10000, 0);
@@ -357,10 +369,10 @@ final class Adb {
         if (stop && p != null) {
             Apps.rm(Apps.state(p));
             // the app in front starts afresh, without a word to the old one
-            if (p.equals(cur) && !pm.home()) { Sys.host("open " + Boot.file + " " + i.toUri(Intent.URI_INTENT_SCHEME)); return 0; }
+            if (p.equals(cur) && !pm.home()) { now("open " + Boot.file + " " + i.toUri(Intent.URI_INTENT_SCHEME)); return 0; }
         }
-        // somebody has just gone home
-        if (to != null && (n != null || !to.main.isEmpty()) && Atm.get().rather("open " + to.file + " " + (n != null ? i : new Intent(i).setClassName(to.pkg, to.main)).toUri(Intent.URI_INTENT_SCHEME))) { return 0; }
+        // the app in front makes way for something else already: that is this now
+        if (Atm.get().going()) { String x = other(i, to); if (x != null && Atm.get().rather(x)) return 0; }
         final long t = SystemClock.uptimeMillis();
         int r = Atm.get().start(i, i.getType(), null, -1);
         if (r == 3) e.append("Warning: Activity not started, intent has been delivered to currently running top-most instance.\n");
@@ -424,7 +436,7 @@ final class Adb {
                 boolean front = x.pkg.equals(Pm.get().app.packageName);
                 if (f.contains("-k")) { Apps.rm(new File("/data/app-lib/" + x.pkg)); Apps.forget(x); Apps.rm(new File(x.file)); } else Apps.remove(x);
                 o.append("Success\n");
-                if (front || Pm.get().home()) Sys.host("home");
+                if (front || Pm.get().home()) Atm.get().over();
                 return 0;
             }
             case "clear": {
@@ -432,7 +444,7 @@ final class Adb {
                 if (x == null) { o.append("Failed\n"); return 1; }
                 Apps.clear(x);
                 o.append("Success\n");
-                if (x.pkg.equals(Pm.get().app.packageName) && !Pm.get().home()) Sys.host("home");
+                if (x.pkg.equals(Pm.get().app.packageName) && !Pm.get().home()) Atm.get().over();
                 return 0;
             }
             case "dump": return dump(new String[] { "dumpsys", "package", p });
@@ -536,7 +548,7 @@ final class Adb {
                     // the name of a store that has nothing to do with it is not written down. (All in one line: a tool may take a second one that comes later for a failure)
                     o.append("Success").append(f.contains("-i") ? " (-i was left out: only an app that installs another one counts as its installer)" : "").append('\n');
                     // the home screen shows what there is now; an app whose code was replaced ends
-                    if (front || Pm.get().home()) Sys.host("home");
+                    if (front || Pm.get().home()) Atm.get().over();
                     return 0;
                 }
             }

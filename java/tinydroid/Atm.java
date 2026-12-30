@@ -149,9 +149,11 @@ public abstract class Atm extends IActivityTaskManager.Stub {
         }
         gone();
     }
-    boolean going() { return leaving != null; }
+    boolean going() { return leaving != null || Sys.rather(null); }
     /** The app is being put away already: something else comes in its place now. False: it is not. */
-    synchronized boolean rather(String cmd) { if (leaving == null || leaving.isEmpty()) return false; leaving = cmd; return true; }
+    synchronized boolean rather(String cmd) { if (leaving == null || leaving.isEmpty()) return Sys.rather(cmd); leaving = cmd; return true; }
+    /** The app in front has ended: what was to come in its place does so at once, or else the home screen. */
+    synchronized void over() { String c = leaving; leaving = ""; Sys.host(c == null || c.isEmpty() ? "home" : c); }
     private void gone() {
         if (leaving == null) return;
         String c = leaving;

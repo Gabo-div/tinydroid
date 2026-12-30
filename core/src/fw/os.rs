@@ -399,6 +399,7 @@ pub fn register(n: &mut Nats) {
             "bar" => { let b = v.parse().unwrap_or(1); if vm.ext.fw.ui.bar != b { vm.ext.fw.ui.bar = b; vm.ext.fw.ui.at = 0; super::sysui::damage_bar(vm); } }
             "notes" => { vm.ext.fw.ui.notes = v.parse().unwrap_or(0); super::sysui::damage_bar(vm); }
             "toast" => { let (ms, t) = v.split_once(' ').unwrap_or(("2000", v)); let ms = ms.parse().unwrap_or(2000); let t = t.to_string(); super::sysui::toast(vm, &t, ms); }
+            "home" | "open" => { vm.ext.fw.next.get_or_insert_with(|| v.into()); vm.ext.fw.cmds.push(s.clone()); }
             // (the host has texts of its own: around the window, on the page of --serve)
             "language" => { crate::lang::speak(v); vm.ext.fw.cmds.push(s.clone()); }
             // the map of the keys has changed, or somebody makes it now
@@ -411,6 +412,11 @@ pub fn register(n: &mut Nats) {
             _ => vm.ext.fw.cmds.push(s.clone()),
         }
         Ok(0)
+    });
+    n.n("rather", |vm, a| {
+        let s = (a.r(0) != 0).then(|| vm.str_get(a.r(0)));
+        if let (Some(x), Some(s)) = (&mut vm.ext.fw.next, s) { *x = s.split_once(' ').map_or("", |x| x.1).into(); }
+        Ok(vm.ext.fw.next.is_some() as u64)
     });
     n.n("said", |vm, a| {
         let (en, l) = (vm.str_get(a.r(0)), a.r(2));

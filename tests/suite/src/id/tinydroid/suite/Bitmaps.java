@@ -267,6 +267,17 @@ final class Bitmaps {
             p.setShader(null); p.setColor(-1);
             for (int i = 1; i < 60; i++) { p.setColorFilter(new PorterDuffColorFilter(0xff000000 | i, PorterDuff.Mode.SRC_IN)); if (i % 20 == 0) System.gc(); c.drawRect(0, 0, 64, 1, p); eq(b.getPixel(5, 0), 0xff000000 | i); }
         });
+        // one half of the line is there and the other is not: that says where it begins and which way it goes
+        s.test("where dashes begin", () -> {
+            RectF o = new RectF(10, 10, 50, 50); float half = (float) Math.PI * 20; Paint p = new Paint(); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(6); p.setColor(R); p.setPathEffect(new DashPathEffect(new float[] { half, half }, 0));
+            // below on the right, below on the left, above on the left, above on the right
+            java.util.function.Function<java.util.function.Consumer<Canvas>, String> seen = f -> { Bitmap b = Bitmap.createBitmap(60, 60, Bitmap.Config.ARGB_8888); f.accept(new Canvas(b)); String t = ""; for (int[] q : new int[][] { { 44, 44 }, { 16, 44 }, { 16, 16 }, { 44, 16 } }) t += b.getPixel(q[0], q[1]) == R ? 1 : 0; return t; };
+            java.util.function.Function<java.util.function.Consumer<Path>, String> along = f -> seen.apply(c -> { Path x = new Path(); f.accept(x); c.drawPath(x, p); });
+            eq(seen.apply(c -> c.drawCircle(30, 30, 20, p)), "1100"); eq(seen.apply(c -> c.drawOval(o, p)), "1100");
+            eq(along.apply(x -> x.addCircle(30, 30, 20, Path.Direction.CW)), "1100"); eq(along.apply(x -> x.addOval(o, Path.Direction.CCW)), "0011");
+            eq(seen.apply(c -> c.drawArc(o, -90, 360, false, p)), "1001"); eq(seen.apply(c -> c.drawArc(o, -90, -360, false, p)), "0110");
+            eq(along.apply(x -> x.addRoundRect(o, 20, 20, Path.Direction.CW)), "0011"); eq(along.apply(x -> x.addRoundRect(o, 20, 20, Path.Direction.CCW)), "1100");
+        });
         s.test("drawn over", () -> {
             byte[] d = pack(soft(20, 20), Bitmap.CompressFormat.PNG, 100);
             Bitmap b = ImageDecoder.decodeBitmap(ImageDecoder.createSource(ByteBuffer.wrap(d)), (x, i, q) -> { x.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE); x.setCrop(new Rect(5, 5, 15, 17)); x.setPostProcessor(c -> { eq(c.getWidth() + "x" + c.getHeight(), "10x12"); Paint p = new Paint(); p.setXfermode(new PorterDuffXfermode(PorterDuff.Mode.CLEAR)); c.drawRect(0, 0, 3, 3, p); return PixelFormat.TRANSLUCENT; }); });

@@ -78,6 +78,8 @@ pub const QUAD: u8 = 2;
 // (3 is what Skia calls a conic; there are none here)
 pub const CUBIC: u8 = 4;
 pub const CLOSE: u8 = 5;
+/// How far the handles of a cubic reach that is a quarter of a circle
+const ROUND: f32 = 0.552_284_8;
 
 /// How Skia keeps a path in Android 11 (SkPathRef): androidx.graphics.path, which all of Compose walks along paths with, reads it out of the memory behind Path.mNativePath.
 #[repr(C)]
@@ -110,30 +112,30 @@ impl Path {
         if cw { self.line_to(r.r, r.t); self.line_to(r.r, r.b); self.line_to(r.l, r.b); } else { self.line_to(r.l, r.b); self.line_to(r.r, r.b); self.line_to(r.r, r.t); }
         self.close();
     }
-    /// Corner radii: tl, tr, br, bl as (x, y).
+    /// Corner radii: tl, tr, br, bl as (x, y). It begins on the left and goes along that edge first, up or down.
     pub fn rrect(&mut self, r: &Rect, rad: &[(f32, f32); 4], cw: bool) {
         let mut q = *rad;
         let (w, h) = (r.w(), r.h());
         let mut s: f32 = 1.;
         for (a, b, l) in [(q[0].0, q[1].0, w), (q[3].0, q[2].0, w), (q[0].1, q[3].1, h), (q[1].1, q[2].1, h)] { if a + b > l && a + b > 0. { s = s.min(l / (a + b)); } }
         for c in q.iter_mut() { *c = (c.0.max(0.) * s, c.1.max(0.) * s); }
-        const K: f32 = 0.552_284_8;
-        let k = 1. - K;
+        let (k, top) = (1. - ROUND, r.t + q[0].1);
         let mut p = Path { v: Vec::with_capacity(12), p: Vec::with_capacity(20), ..Default::default() };
-        p.move_to(r.l + q[0].0, r.t);
+        // the other way around it is turned round at the end, so that edge comes last here
+        if cw { p.move_to(r.l, r.b - q[3].1); p.line_to(r.l, top); } else { p.move_to(r.l, top); }
+        if q[0].0 > 0. { p.cubic_to(r.l, r.t + q[0].1 * k, r.l + q[0].0 * k, r.t, r.l + q[0].0, r.t); }
         p.line_to(r.r - q[1].0, r.t);
         if q[1].0 > 0. { p.cubic_to(r.r - q[1].0 * k, r.t, r.r, r.t + q[1].1 * k, r.r, r.t + q[1].1); }
         p.line_to(r.r, r.b - q[2].1);
         if q[2].0 > 0. { p.cubic_to(r.r, r.b - q[2].1 * k, r.r - q[2].0 * k, r.b, r.r - q[2].0, r.b); }
         p.line_to(r.l + q[3].0, r.b);
         if q[3].0 > 0. { p.cubic_to(r.l + q[3].0 * k, r.b, r.l, r.b - q[3].1 * k, r.l, r.b - q[3].1); }
-        p.line_to(r.l, r.t + q[0].1);
-        if q[0].0 > 0. { p.cubic_to(r.l, r.t + q[0].1 * k, r.l + q[0].0 * k, r.t, r.l + q[0].0, r.t); }
+        if !cw { p.line_to(r.l, top); }
         p.close();
         if !cw { p = p.reversed(); }
         self.add(&p, &Matrix::ID);
     }
-    /// Is this one rectangle with round corners, as `rrect` makes it, whichever way around? Their radii then: tl, tr, br, bl.
+    /// Is this one rectangle with round corners, as `rrect` makes it, or a circle, whichever way around? Their radii then: tl, tr, br, bl.
     pub fn corners(&self) -> Option<[f32; 4]> {
         if self.inverse || self.v.len() > 10 || self.v.first() != Some(&MOVE) || self.v.last() != Some(&CLOSE) { return None; }
         let b = self.bounds();
@@ -146,12 +148,22 @@ impl Path {
             if y == b.t { q[0] = q[0].min(x - b.l); q[1] = q[1].min(b.r - x); }
             if y == b.b { q[2] = q[2].min(b.r - x); q[3] = q[3].min(x - b.l); }
         }
-        let mut p = Path::default();
-        p.rrect(&b, &q.map(|r| (r, r)), true);
-        let same = |p: &Path| p.v == self.v && p.p.iter().zip(&self.p).all(|(a, b)| (a.0 - b.0).abs() < 0.03 && (a.1 - b.1).abs() < 0.03);
-        (same(&p) || same(&p.reversed())).then_some(q)
+        let near = |a: f32, b: f32| (a - b).abs() < 0.03;
+        let same = |f: &dyn Fn(&mut Path, bool)| [true, false].iter().any(|cw| { let mut p = Path::default(); f(&mut p, *cw); p.v == self.v && p.p.iter().zip(&self.p).all(|(a, b)| near(a.0, b.0) && near(a.1, b.1)) });
+        (same(&|p, cw| p.rrect(&b, &q.map(|r| (r, r)), cw)) || near(b.w(), b.h()) && same(&|p, cw| p.oval(&b, cw))).then_some(q)
     }
-    pub fn oval(&mut self, r: &Rect, cw: bool) { let (x, y) = (r.w() / 2., r.h() / 2.); self.rrect(r, &[(x, y); 4], cw); }
+    /// It begins on the right.
+    pub fn oval(&mut self, r: &Rect, cw: bool) {
+        let (cx, cy, x, y) = ((r.l + r.r) / 2., (r.t + r.b) / 2., r.w() / 2. * ROUND, r.h() / 2. * ROUND);
+        // the side that comes first, and the other one
+        let (a, b, y) = if cw { (r.b, r.t, y) } else { (r.t, r.b, -y) };
+        self.move_to(r.r, cy);
+        self.cubic_to(r.r, cy + y, cx + x, a, cx, a);
+        self.cubic_to(cx - x, a, r.l, cy + y, r.l, cy);
+        self.cubic_to(r.l, cy - y, cx - x, b, cx, b);
+        self.cubic_to(cx + x, b, r.r, cy - y, r.r, cy);
+        self.close();
+    }
     /// Degrees, clockwise from 3 o'clock.
     pub fn arc(&mut self, r: &Rect, start: f32, sweep: f32, force_move: bool) {
         let (cx, cy, rx, ry) = ((r.l + r.r) / 2., (r.t + r.b) / 2., r.w() / 2., r.h() / 2.);
@@ -534,5 +546,28 @@ impl Contour {
         for i in 1..self.pts.len() { if self.len[i] > a && self.len[i] < b { out.line_to(self.pts[i].0, self.pts[i].1); } }
         let q = self.at(b).0;
         out.line_to(q.0, q.1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Dashes, and whoever walks along an edge, begin where Skia begins: on the right of a circle, and on the left of a box with round corners.
+    #[test]
+    fn beginnings() {
+        let r = Rect::new(10., 20., 110., 80.);
+        let begin = |f: &dyn Fn(&mut Path)| { let mut p = Path::default(); f(&mut p); let c = &p.measure(false)[0]; let (at, way) = (c.at(0.).0, c.at(1.).1); (at.0, at.1, way.1 > 0.) };
+        for cw in [true, false] {
+            assert_eq!(begin(&|p| p.oval(&r, cw)), (110., 50., cw));
+            for (k, above, below) in [(8., 28., 72.), (0., 20., 80.), (30., 50., 50.)] { assert_eq!(begin(&|p| p.rrect(&r, &[(k, k); 4], cw)), (10., if cw { below } else { above }, !cw), "{k}"); }
+        }
+    }
+    /// A circle has round corners, whichever way it goes, and what is wider than high is none.
+    #[test]
+    fn circles() {
+        for cw in [true, false] {
+            for (w, want) in [(40., Some([20.; 4])), (50., None)] { let mut p = Path::default(); p.oval(&Rect::new(3., 4., 3. + w, 44.), cw); assert_eq!(p.corners(), want); }
+            let mut p = Path::default(); p.rrect(&Rect::new(3., 4., 90., 44.), &[(9., 9.), (0., 0.), (7., 7.), (3., 3.)], cw); assert_eq!(p.corners(), Some([9., 0., 7., 3.]));
+        }
     }
 }

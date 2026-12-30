@@ -404,10 +404,11 @@ fn canvas_draws(n: &mut Nats, cls: &'static str) {
     n.n("nDrawOval", |_, a| { cv(a.j(0)).emit(Op::Oval(Rect::new(a.f(2), a.f(3), a.f(4), a.f(5)), snap(a.j(6)))); Ok(0) });
     n.n("nDrawCircle(JFFFJ)V", |_, a| { let (x, y, r) = (a.f(2), a.f(3), a.f(4)); if r > 0. { cv(a.j(0)).emit(Op::Oval(Rect::new(x - r, y - r, x + r, y + r), snap(a.j(5)))); } Ok(0) });
     n.n("nDrawArc", |_, a| {
-        let r = Rect::new(a.f(2), a.f(3), a.f(4), a.f(5));
+        let (r, q) = (Rect::new(a.f(2), a.f(3), a.f(4), a.f(5)), snap(a.j(9)));
         let mut p = Path::default();
-        if a.f(7).abs() >= 360. { p.oval(&r, true); } else { if a.z(8) { p.move_to((r.l + r.r) / 2., (r.t + r.b) / 2.); } p.arc(&r, a.f(6), a.f(7), false); if a.z(8) { p.close(); } }
-        cv(a.j(0)).emit(Op::Path(Rc::new(p), snap(a.j(9))));
+        // all around, and nobody can see where it begins
+        if a.f(7).abs() >= 360. && q.effect.is_none() { p.oval(&r, true); } else { if a.z(8) { p.move_to((r.l + r.r) / 2., (r.t + r.b) / 2.); } p.arc(&r, a.f(6), a.f(7), false); if a.z(8) { p.close(); } }
+        cv(a.j(0)).emit(Op::Path(Rc::new(p), q));
         Ok(0)
     });
     n.n("nDrawRoundRect(JFFFFFFJ)V", |_, a| { cv(a.j(0)).emit(Op::RRect(Rect::new(a.f(2), a.f(3), a.f(4), a.f(5)), a.f(6), a.f(7), snap(a.j(8)))); Ok(0) });

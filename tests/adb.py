@@ -329,6 +329,18 @@ def beside(d):
     with serves():
         d.out(f'am start -n {DEV}/id.tinydroid.dev.Main --es do get --es url http://127.0.0.1:9/'); d.hears('the rules of the app for the network', '^get: java.net.ConnectException'); d.ok('the names of its views', 'android:id/content' in ask('ids').split(), ask('ids'))
         d.out(f'am start -n {DEV}/id.tinydroid.dev.Main --es do ask'); d.ok('the buttons of a question', d.until(lambda: {'android:id/message', 'android:id/button1', 'android:id/button2'} <= set(ask('ids').split())), ask('ids')); d.eq('it presses one', ask('press android:id/button1'), 'true'); d.hears('and the app hears the answer', '^allowed true$')
+    # it brings a keyboard, for what no key has: somebody chooses it, and says by broadcasts what it is to write. It goes when the helper goes
+    B, OURS, T = f'{H}/.Board', 'tinydroid/.Ime', 'ñandú ¿€? 你好 😀'; chosen = lambda: d.out('settings get secure default_input_method'); ends_with = lambda s: d.ok(f'the field has {s}', d.until(lambda: ask('tree').endswith('|' + s)), ask('tree'))
+    word = lambda *t, to='Word': d.out(f"am broadcast -n '{H}/.Board${to}'" + ''.join(f" --es text '{x}'" for x in t)).split('\n')[-1].removeprefix('Broadcast completed: ')
+    d.open(DEV); d.sh('input tap 200 540'); d.eq('nobody is there', (d.out('ime list -s'), word()), (OURS, 'result=0'))
+    with serves():
+        d.eq('nobody has chosen its keyboard', (d.out('ime list -s').split('\n'), chosen(), word()), ([OURS, B], OURS, 'result=1'))
+        d.eq('somebody does', d.sh(f'ime enable {B} && ime set {B}'), (0, f'Input method {B}: already enabled for user #0\nInput method {B} selected for user #0')); d.eq('and it is the one', chosen(), B)
+        d.eq('it has the field', d.until(lambda: word() == 'result=0, data=""'), True); d.eq('it writes what no key has', word(T), f'result=0, data="{T}"'); ends_with(T); d.sh('input text ab'); d.eq('others still write, too', d.until(lambda: word() == f'result=0, data="{T}ab"'), True)
+        d.eq('what it has not for others', word('x', to='Inside'), 'result=0'); d.eq('that has written nothing', word(), f'result=0, data="{T}ab"'); d.out(f"am start -n '{DEV}/id.tinydroid.dev.Main$Secret'"); d.eq('a page without a field', d.until(lambda: word() == 'result=2'), True)
+        d.out(f'am start --activity-clear-top -n {DEV}/id.tinydroid.dev.Main'); d.eq('back in the field', d.until(lambda: word() == f'result=0, data="{T}ab"'), True); d.eq('one that nobody knows', d.sh('ime set a.b/.C'), (255, 'Unknown input method a.b/.C cannot be selected for user #0')); d.eq('changes nothing', chosen(), B)
+        d.eq('ours again', (d.sh(f'ime set {OURS}')[0], chosen(), d.until(lambda: word() == 'result=1')), (0, OURS, True)); d.sh(f'ime set {B}'); d.eq('and that one again', d.until(lambda: word('ü') == f'result=0, data="{T}abü"'), True); d.out(f'am force-stop {H}')
+    d.eq('it takes its keyboard along', (chosen(), d.out('ime list -s'), word()), (OURS, OURS, 'result=0')); d.sh('input text c'); d.ok('and the app takes text as before', d.until(lambda: 'abüc"' in d.out('uiautomator dump /dev/tty')), d.out('uiautomator dump /dev/tty'))
     # what one has left open is closed when it ends, and not once more when somebody else has its number
     with serves(): d.eq('files that it leaves open', ask('leave 200'), 'left'); d.out(f'am force-stop {H}')
     d.out(f'am start -n {DEV}/id.tinydroid.dev.Main --es do hold'); d.hears('those of the app stay open', '^held 300$'); s = d.out('logcat -d -s System'); d.ok('and no finalizer falls over that', 'finalizer' not in s, s)

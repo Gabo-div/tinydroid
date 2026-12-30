@@ -86,7 +86,7 @@ Android Studio, Gradle, Flutter and React Native find the device as soon as `adb
 | Files | `push`, `pull`, `run-as` |
 | Packages | `install`, `install-multiple`, `uninstall`, `pm`, `cmd package` |
 | Tests | `am instrument`, if the test is signed with the same key as the app. A helper that tests nobody but itself and works with `UiAutomation`, as tools bring one along, runs beside the app in front |
-| Input and views | `input`, `monkey`, `uiautomator dump`, `UiAutomation` |
+| Input and views | `input`, `monkey`, `uiautomator dump`, `UiAutomation`, and `ime` for a keyboard that such a helper brings to write what no key has |
 | Ports | `forward` and `reverse`. As in the official emulator, an app reaches the computer as `10.0.2.2`, and a name server that runs on the computer itself as `10.0.2.3` |
 | Looking | `logcat`, `dumpsys`, `screencap`, `screenrecord`, `top`, and about a hundred Unix commands |
 | Settings | `settings`, `wm`, `svc power stayon`, `cmd uimode night yes` for the dark theme, `cmd clipboard`, `svc wifi disable` or `cmd connectivity airplane-mode enable` for apps without a network |
@@ -256,7 +256,7 @@ To measure yourself, build Tinydroid and run `python3 tests/perf/memory.py`, or 
 - One app at a time. Nothing goes on in the background: jobs and alarms run while their app is open. So does what it notifies about: a dot beside the clock says that there is something, and pulling at the status bar shows it. Of the tools that drive an app from an app of their own, only those work whose [helper runs beside it](#developing-with-adb).
 - Games with an anti-cheat that checks what they run on are not supported.
 - An app has one process. A service that its manifest puts into a second one is not started; if the app binds to it, it runs in the same process. Only an app that wants several services of a kind at once, as Firefox does for its pages, gets something like a process for each.
-- Keyboards and wallpapers that apps bring along are not used.
+- Wallpapers that apps bring along are not used, and keyboards only by [tests](#developing-with-adb). Nobody sees those.
 - Programs in a terminal app: Ctrl-Z does nothing, and what is left running in the background ends with the app.
 - Native code only for arm64-v8a.
 - No camera, microphone, location, sensors, Bluetooth, NFC, USB or telephone, and no app can record the screen.

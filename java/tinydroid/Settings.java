@@ -21,6 +21,8 @@ public abstract class Settings extends Binder implements IContentProvider {
     private final TreeMap<String, String> plain = new TreeMap<>();
     /** How the device is held. Each app has its own, so what stands here is no more than its place. */
     private static final String HELD = "system/user_rotation";
+    /** The keyboard. Another one than ours stays as long as whoever has brought it. */
+    private static final String BOARD = "secure/default_input_method";
 
     void init() {
         String[] d = { "global/airplane_mode_on", "0", "global/auto_time", "1", "global/auto_time_zone", "1", "global/device_provisioned", "1", "secure/user_setup_complete", "1", "global/adb_enabled", "0", "global/development_settings_enabled", "0",
@@ -44,7 +46,7 @@ public abstract class Settings extends Binder implements IContentProvider {
         for (String k : plain.keySet()) if (!v.containsKey(k)) s.append('-').append(k).append('\n');
         if (s.length() == 0) FILE.delete(); else Apps.write(FILE, s.toString().getBytes());
     }
-    synchronized String get(String table, String k) { String at = table + "/" + k; return at.equals(HELD) ? Integer.toString(Wm.user) : v.get(at); }
+    synchronized String get(String table, String k) { String at = table + "/" + k; return at.equals(HELD) ? Integer.toString(Wm.user) : at.equals(BOARD) && !Misc.Ime.chosen().equals(Misc.Ime.OURS) ? Misc.Ime.chosen() : v.get(at); }
     void put(String table, String k, String x) {
         String at = table + "/" + k;
         if (at.equals(HELD)) try { Wm.user(x == null ? "0" : x); } catch (NumberFormatException e) { return; }

@@ -95,7 +95,7 @@ public abstract class Am extends IActivityManager.Stub {
         boolean all = c == null || i.getComponent() != null || i.getPackage() != null || (i.getFlags() & Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND) != 0 || Pm.get().app.applicationInfo.targetSdkVersion < 26 || related(perms);
         if (Pm.get().app != null && all && (i.getFlags() & Intent.FLAG_RECEIVER_REGISTERED_ONLY) == 0) for (ResolveInfo r : Pm.get().receivers(i, type, 0)) {
             // those of other processes would be woken for news from the system; what the app sends to one of them arrives
-            if (i.getComponent() == null && !Pm.main(r.activityInfo.processName)) continue;
+            if (i.getComponent() == null && mine && !Pm.main(r.activityInfo.processName)) continue;
             if (c != null && !holds(r.activityInfo.permission)) { Log.w("BroadcastQueue", "Permission Denial: broadcasting " + i + " requires " + r.activityInfo.permission + " due to receiver " + r.activityInfo.name); continue; }
             named.add(r);
         }
@@ -125,9 +125,12 @@ public abstract class Am extends IActivityManager.Stub {
     }
     private void give(ResolveInfo r, Intent i, int code, String data, Bundle ex, boolean turns) throws RemoteException {
         Intent j = Realm.copy(i); j.setComponent(new ComponentName(r.activityInfo.packageName, r.activityInfo.name));
-        Boot.beside(r.activityInfo.applicationInfo);
-        app.scheduleReceiver(j, r.activityInfo, compat(), code, data, ex, turns, 0, PROC_TOP);
+        IApplicationThread to = at(r.activityInfo.packageName);
+        if (to == app) Boot.beside(r.activityInfo.applicationInfo);
+        to.scheduleReceiver(j, r.activityInfo, compat(), code, data, ex, turns, 0, PROC_TOP);
     }
+    /** Where the parts of a package run: with the app, or with the helper beside it that they belong to */
+    private IApplicationThread at(String pkg) { Realm r = Realm.helper(pkg); return r == null ? app : r.app; }
     /** A broadcast that goes from one to the next */
     private static class Turn { Intent i; int code, n; String data; Bundle ex; IIntentReceiver done; final ArrayList<Object> rest = new ArrayList<>(); IBinder who; }
     private final ArrayDeque<Turn> turns = new ArrayDeque<>();
@@ -138,7 +141,7 @@ public abstract class Am extends IActivityManager.Stub {
                 if (!t.rest.isEmpty()) {
                     Object o = t.rest.remove(0);
                     int n = ++t.n;
-                    t.who = o instanceof Rec ? ((Rec) o).r.asBinder() : app.asBinder();
+                    t.who = o instanceof Rec ? ((Rec) o).r.asBinder() : at(((ResolveInfo) o).activityInfo.packageName).asBinder();
                     // one that never says that it is ready does not hold up the others for ever
                     Turn x = t;
                     new Handler(Boot.looper).postDelayed(() -> { synchronized (turns) { if (turns.peek() != x || x.n != n) return; x.n++; } step(x); }, 10000);
@@ -200,7 +203,8 @@ public abstract class Am extends IActivityManager.Stub {
         v = idle.remove(n);
         if (v == null) { v = new Svc(); v.info = s; v.n = n; }
         svcs.put(n, v);
-        v.in = Pm.get().apart(s) ? Realm.of(s.processName) : null;
+        v.in = Realm.helper(s.packageName);
+        if (v.in == null && Pm.get().apart(s)) v.in = Realm.of(s.processName);
         if (v.in == null) Boot.beside(s.applicationInfo);
         v.at().scheduleCreateService(v, s, compat(), PROC_TOP);
         for (Bind b : v.binds) ask(v, b, false);
@@ -217,7 +221,7 @@ public abstract class Am extends IActivityManager.Stub {
             ServiceInfo x = find(i, type);
             if (x == null) return null;
             ComponentName n = new ComponentName(x.packageName, x.name);
-            synchronized (svcs) { if (!Pm.main(x.processName) && !svcs.containsKey(n)) { Log.i("tinydroid", "service of a second process not started: " + n.flattenToShortString() + " in " + x.processName); put.put(n, new Intent(i)); return n; } }
+            synchronized (svcs) { if (!Pm.main(x.processName) && !svcs.containsKey(n) && Realm.helper(x.packageName) == null) { Log.i("tinydroid", "service of a second process not started: " + n.flattenToShortString() + " in " + x.processName); put.put(n, new Intent(i)); return n; } }
             synchronized (svcs) {
                 Svc s = svc(x);
                 s.started = true;
@@ -309,19 +313,22 @@ public abstract class Am extends IActivityManager.Stub {
         say(l);
         return any;
     }
-    /** A process of services has ended. Those who are bound hear that from what they have of it; what they still want begins again after a while. */
+    /** A process of services has ended. Those who are bound hear that from what they have of it; what they still want begins again after a while. A helper does not come back for that. */
     void gone(Realm r) {
         boolean talked = false;
+        ArrayList<Say> l = new ArrayList<>();
         synchronized (recs) { recs.removeIf(k -> k.in == r.n); }
         synchronized (svcs) {
             for (Svc s : new ArrayList<>(svcs.values())) if (s.in == r) {
                 svcs.remove(s.n);
                 if (s.note != 0) Notes.remove(null, s.note, true);
+                if (!s.n.getPackageName().equals(Pm.get().app.packageName)) { for (Bind b : s.binds) for (Conn k : b.conns) l.add(new Say(k.c, s.n, null, true)); continue; }
                 s.note = 0; s.started = false;
                 for (Bind b : s.binds) { talked |= b.got; b.b = null; b.asked = b.got = b.again = b.off = false; }
                 if (s.conns() > 0) idle.put(s.n, s);
             }
         }
+        say(l);
         new Handler(Boot.looper).postDelayed(() -> { synchronized (svcs) { for (Svc s : new ArrayList<>(idle.values())) if (s.needed()) try { svc(s.info); } catch (RemoteException e) { } } }, talked ? 1000 : 0);
     }
     /** The service wants to hear when somebody binds to it again; maybe somebody has done so meanwhile. */

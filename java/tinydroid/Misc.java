@@ -14,6 +14,7 @@ import android.os.*;
 import android.os.storage.*;
 import android.view.*;
 import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethod;
 import android.view.inputmethod.InputMethodInfo;
 import com.android.internal.view.*;
 import java.io.File;
@@ -194,6 +195,8 @@ public final class Misc {
     public abstract static class Ime extends IInputMethodManager.Stub {
         static IInputContext ic;
         static EditorInfo ei;
+        /** What `ic` cannot do (InputConnectionInspector) */
+        private static int lacks;
         static IBinder client;
         /** Somebody writes text, into a field for it or because the app has asked for a keyboard. Otherwise the keys of the computer are those of a keyboard for games. */
         private static boolean typing, field, shown, away;
@@ -229,6 +232,36 @@ public final class Misc {
             if (e.getAction() == KeyEvent.ACTION_UP) { up = shown = false; Sys.host("ime 0"); typing(); }
             return true;
         }
+        static final String OURS = "tinydroid/.Ime";
+        /** The keyboard that somebody has chosen instead (`ime set`), null: ours. A helper beside the app brings one, or the app itself. It writes into the same fields, and has no more of a window than
+         *  ours: for tests that write what no key has. */
+        private static Own own;
+        static String chosen() { Own k = own; return k == null ? OURS : k.id; }
+        private static Intent asks() { return new Intent(InputMethod.SERVICE_INTERFACE); }
+        /** All that there are, by their names */
+        static List<String> all() {
+            ArrayList<String> l = new ArrayList<>();
+            l.add(OURS);
+            ArrayList<String> from = new ArrayList<>(Realm.helpers());
+            from.add(Pm.get().app.packageName);
+            for (String p : from) for (ResolveInfo r : Pm.get().services(asks().setPackage(p), null, 0)) if ("android.permission.BIND_INPUT_METHOD".equals(r.serviceInfo.permission)) l.add(new ComponentName(p, r.serviceInfo.name).flattenToShortString());
+            return l;
+        }
+        static void choose(String id) {
+            if (id.equals(chosen())) return;
+            Own was = own;
+            own = id.equals(OURS) ? null : new Own(id);
+            if (was != null) Am.get().unbindService(was);
+            if (own != null) Am.get().bindService(null, null, asks().setComponent(ComponentName.unflattenFromString(id)), null, own, Context.BIND_AUTO_CREATE, "android", 0);
+        }
+        private static final class Own extends IServiceConnection.Stub {
+            final String id;
+            private IInputMethod k;
+            Own(String id) { this.id = id; }
+            public void connected(ComponentName n, IBinder b, boolean dead) { new Handler(Boot.looper).post(() -> { if (own != this) return; if (b == null) { own = null; return; } k = IInputMethod.Stub.asInterface(Realm.see(b)); starts(); }); }
+            /** It hears where it writes from now on. */
+            void starts() { if (k != null && ei != null) try { k.startInput(new Binder(), ic, lacks, ei, false, false); } catch (RemoteException e) { } }
+        }
         public List<InputMethodInfo> getInputMethodList(int u) { return new ArrayList<>(); }
         public List<InputMethodInfo> getEnabledInputMethodList(int u) { return new ArrayList<>(); }
         public InputBindResult startInputOrWindowGainedFocus(int reason, IInputMethodClient c, IBinder w, int f, int soft, int wf, EditorInfo a, IInputContext x, int miss, int sdk) {
@@ -236,10 +269,10 @@ public final class Misc {
             // an input method that works on something for another field has to forget it
             if (a != null && half) { half = false; if (typing) Sys.host("typing 1"); }
             window(w, f, soft, wf, sdk);
-            if (a != null) { ic = x; ei = a; field = x != null && a.inputType != 0 && (f & 2) != 0; shown &= x != null && a.inputType != 0; typing(); }
+            if (a != null) { ic = x; ei = a; lacks = miss; if (own != null) own.starts(); field = x != null && a.inputType != 0 && (f & 2) != 0; shown &= x != null && a.inputType != 0; typing(); }
             if (c != null && client != c.asBinder()) { client = c.asBinder(); try { c.setActive(true, false); } catch (RemoteException e) { } }
             if (a == null || a.inputType == 0) Sys.host("ime 0");
-            return new InputBindResult(InputBindResult.ResultCode.SUCCESS_WAITING_IME_SESSION, null, null, "tinydroid/.Ime", 1, null);
+            return new InputBindResult(InputBindResult.ResultCode.SUCCESS_WAITING_IME_SESSION, null, null, OURS, 1, null);
         }
         public boolean showSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { if (!away) Sys.host("ime 1"); shown = up = true; typing(); if (r != null) r.send(2, null); return true; }
         public boolean hideSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { Sys.host("ime 0"); shown = up = false; typing(); if (r != null) r.send(3, null); return true; }

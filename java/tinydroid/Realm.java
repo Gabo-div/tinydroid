@@ -101,6 +101,10 @@ final class Realm {
         synchronized (all) { for (Realm r : all) if (r != null && !r.over && r.guest != null && r.guest.on.packageName.equals(pkg)) { any = true; android.os.Process.killProcess(r.pid); } }
         return any;
     }
+    /** The packages whose tests are there now */
+    static List<String> helpers() { synchronized (all) { ArrayList<String> l = new ArrayList<>(); for (Realm r : all) if (r != null && !r.over && r.app != null && r.guest != null) l.add(r.guest.on.packageName); return l; } }
+    /** Where those of this package are, null: nowhere */
+    static Realm helper(String pkg) { synchronized (all) { for (Realm r : all) if (r != null && !r.over && r.app != null && r.guest != null && r.guest.on.packageName.equals(pkg)) return r; return null; } }
     /** The tests that the current thread belongs to, null: it belongs to the app */
     static Probe guest() { int n = now(); if (n == 0) return null; synchronized (all) { return all.get(n).guest; } }
     /** The class loader of the app, also while its Application is being made */
@@ -179,8 +183,8 @@ final class Realm {
     private static void gone(int n) {
         Realm r;
         synchronized (all) { r = all.get(n); }
-        if (r.guest != null) { Access.get().left(n); r.guest.gone(); r.guest = null; }
-        synchronized (all) { r.over = true; if (r.app == null) next = null; all.notifyAll(); }
+        if (r.guest != null) { Access.get().left(n); r.guest.gone(); }
+        synchronized (all) { r.guest = null; r.over = true; if (r.app == null) next = null; all.notifyAll(); }
         if (r.app == null) return;
         Log.i("tinydroid", "process " + r.name + " (" + r.pid + ") has ended");
         r.ready();

@@ -53,7 +53,7 @@ final class Adb {
                 if (a.length == 3 && a[1].equals("airplane-mode") && (a[2].equals("enable") || a[2].equals("disable"))) { Settings.get().put("global", "airplane_mode_on", a[2].equals("enable") ? "1" : "0"); return 0; }
                 o.append("Connectivity service commands:\n  help\n    Print this help text.\n  airplane-mode [enable|disable]\n    Turn airplane mode on or off.\n  airplane-mode\n    Get airplane mode.\n");
                 return a.length > 1 && a[1].equals("help") ? 0 : 255;
-            case "ime": o.append("tinydroid/.Ime\n"); return 0;
+            case "ime": return keyboard(a);
             case "appops": return ops(a);
             case "uimode": return night(a);
             case "clipboard": return clipboard(a);
@@ -64,6 +64,21 @@ final class Adb {
         }
     }
     static String shown(Intent i) { return i.toString(); }
+    /** Ours, and those that write without one that can be seen: whoever tests chooses one to write what no key has */
+    private int keyboard(String[] a) {
+        String what = a.length > 1 ? a[1] : "", n = a[a.length - 1];
+        switch (what) {
+            case "list": for (String s : Misc.Ime.all()) o.append(s).append('\n'); return 0;
+            case "reset": n = Misc.Ime.OURS;
+            case "set": case "enable": case "disable": {
+                if (!Misc.Ime.all().contains(n)) return fail("Unknown input method " + n + " cannot be " + (what.equals("set") ? "selected" : what + "d") + " for user #0") + 254;
+                if (what.equals("set") || what.equals("reset")) Misc.Ime.choose(n); else if (what.equals("disable") && n.equals(Misc.Ime.chosen())) Misc.Ime.choose(Misc.Ime.OURS);
+                o.append("Input method ").append(n).append(what.equals("enable") ? ": already enabled" : what.equals("disable") ? ": now disabled" : " selected").append(" for user #0\n");
+                return 0;
+            }
+            default: o.append("ime <command>:\n  list [-a] [-s]\n    prints all input methods.\n  enable [--user <USER_ID>] <ID>\n  disable [--user <USER_ID>] <ID>\n  set [--user <USER_ID>] <ID>\n    switches to the given input method ID.\n  reset [--user <USER_ID>]\n    switches back to the one of Tinydroid.\n"); return 0;
+        }
+    }
     /** Dark or light, for everything. It does not turn dark by itself: where this device stands nobody knows, and when the sun sets there. */
     private int night(String[] a) {
         if (a.length < 2 || !a[1].equals("night")) { o.append("UiModeManager service (uimode) commands:\n  help\n    Print this help text.\n  night [yes|no]\n    Set or read night mode.\n"); return a.length > 1 && a[1].equals("help") ? 0 : 255; }

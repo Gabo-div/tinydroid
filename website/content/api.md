@@ -175,7 +175,7 @@ The port is open to this computer only, and it does not ask for a key. If an adb
 | Activities | `shell am start` with `-W`, `-S`, `-n`, `-a`, `-d` and extras, `am force-stop`, `am broadcast`, `am start-service` for the app in front |
 | Tests | `shell am instrument -w`, also with `-r`, `-m` and `-e`, if the test is signed with the same key as the app. A helper that tests nobody but itself and works with `UiAutomation`, as tools bring one along, runs beside the app in front |
 | Packages | `shell pm list packages`, `path`, `clear`, `grant`, `revoke`, `resolve-activity --brief` |
-| Input and views | `shell input`, `uiautomator dump`, `monkey`. With a count of 1, `monkey` only opens an app. |
+| Input and views | `shell input`, `uiautomator dump`, `monkey`. With a count of 1, `monkey` only opens an app. `ime set` chooses a keyboard that a helper brings, to write what no key has |
 | Films | `shell screenrecord`, and tools that bring version 4 of the server of scrcpy along: they get the picture and send input. There is no sound |
 | Network | `shell svc wifi disable` and `enable`, `shell cmd connectivity airplane-mode enable` and `disable` |
 | State | `shell dumpsys` with `activity`, `battery`, `diskstats`, `display`, `meminfo`, `package`, `window`; `settings`, `appops`, `content`, `getprop` |

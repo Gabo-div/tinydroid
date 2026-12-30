@@ -203,6 +203,9 @@ RAM browser itu tidak termasuk angka di bilah status: ditulis terpisah, misalnya
 Device
 Perangkat
 
+Turn this off to see what apps do without a network.
+Matikan untuk melihat apa yang dilakukan aplikasi tanpa jaringan.
+
 Language and time
 Bahasa dan waktu
 

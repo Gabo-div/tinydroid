@@ -104,7 +104,8 @@ fn fetch<R: Read>((p, mut f): (End, R)) {
     sock::stir();
 }
 
-pub fn start(p: &Program) -> Result<Box<dyn Prog>, i32> {
+/// `net`: is the Wi-Fi on? (One that runs already keeps what it began with.)
+pub fn start(p: &Program, net: bool) -> Result<Box<dyn Prog>, i32> {
     let me = std::env::current_exe().map_err(|_| 2)?;
     sock::door();
     let mut b = vec![0; 4];
@@ -113,7 +114,7 @@ pub fn start(p: &Program) -> Result<Box<dyn Prog>, i32> {
     b[..4].copy_from_slice(&n.to_le_bytes());
     let (to, from) = (End::new()?, [End::new()?, End::new()?]);
     let mut c = Command::new(me);
-    c.arg("--program").args(WITH.get().into_iter().flatten()).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    c.arg("--program").args(WITH.get().into_iter().flatten().filter(|a| net || *a != "--net")).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     // with these it would write into the files of this process, or among what the program says
     for n in ["TINYDROID_PID", "TINYDROID_CPU", "TINYDROID_HEAP", "TINYDROID_WROTE"] { c.env_remove(n); }
     // (in tests: it looks at its memory, too, but does not say so among what the app reads)

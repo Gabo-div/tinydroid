@@ -1,4 +1,4 @@
-"""lives.py <package.apk>...: each app (under development, android:debuggable) is opened, used at random (roam.rs), sent home, opened again and turned, CYCLES (2) times in each of LIVES (2) lives on one
+"""lives.py <package.apk>...: each app is opened, used at random (roam.rs), sent home, opened again and turned, CYCLES (2) times in each of LIVES (2) lives on one
 device; every life but the last one is ended with -9 in the middle of what it does. Prints what went wrong, and how much the screen differs (in per cent of its pixels)
 after coming back and after two turns: a page that is lost or empty is seen that way. From outside: BIN, SYS, O (logs, pictures, a sheet of them), SEED,
 NET=1 (with a network; nothing is typed in any case)"""

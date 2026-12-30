@@ -11,7 +11,7 @@
 - [Game mode and graphics](#game-mode-and-graphics)
 - [Web pages in apps](#web-pages-in-apps)
 - [Files, disk and memory](#files-disk-and-memory)
-- [One device per computer](#one-device-per-computer)
+- [More than one device](#more-than-one-device)
 - [What Tinydroid does not do, and why](#what-tinydroid-does-not-do-and-why)
 - [When something goes wrong](#when-something-goes-wrong)
 - [Measurements](#measurements)
@@ -54,7 +54,7 @@ On a computer without a display, with 0.11.5 and older versions, or if you prefe
 
 Files that you drop on the page go to the Download folder of the device, APKs are installed. What you copy into `storage/data/app` is installed as well. `storage` is made next to the program, or at the top of the source tree if the program was started from `target`.
 
-With `--serve`, apps have no network unless you say `--net`.
+With `--serve`, apps have no network unless you say `--net`. The Wi-Fi of the device has a switch in Settings, for trying what an app does when it loses its network. It stays as it is until somebody turns it on again.
 
 ## Browser
 
@@ -83,22 +83,22 @@ Android Studio, Gradle, Flutter and React Native find the device as soon as `adb
 
 | | |
 |---|---|
-| Files | `push`, `pull`, `run-as` for debuggable apps |
+| Files | `push`, `pull`, `run-as` |
 | Packages | `install`, `install-multiple`, `uninstall`, `pm`, `cmd package` |
 | Tests | `am instrument`, if the test is signed with the same key as the app. A helper that tests nobody but itself and works with `UiAutomation`, as tools bring one along, runs beside the app in front |
-| Input and views | `input`, `monkey`, `uiautomator dump`, `UiAutomation`, for debuggable apps |
+| Input and views | `input`, `monkey`, `uiautomator dump`, `UiAutomation` |
 | Ports | `forward` and `reverse`. As in the official emulator, an app reaches the computer as `10.0.2.2`, and a name server that runs on the computer itself as `10.0.2.3` |
 | Looking | `logcat`, `dumpsys`, `screencap`, `screenrecord`, `top`, and about a hundred Unix commands |
-| Settings | `settings`, `wm`, `svc power stayon`, `cmd uimode night yes` for the dark theme, `cmd clipboard` |
+| Settings | `settings`, `wm`, `svc power stayon`, `cmd uimode night yes` for the dark theme, `cmd clipboard`, `svc wifi disable` or `cmd connectivity airplane-mode enable` for apps without a network |
 | On another screen | tools that bring version 4 of the server of scrcpy along, such as the device panel of T3 Code. They get the picture, and send taps, keys and text. There is no sound |
 
-`screencap`, `screenrecord` and tools that show the screen leave windows black that forbid pictures (`FLAG_SECURE`), as on a phone, and `screencap` says so in `logcat`. In the window of Tinydroid and on the page of `--serve` they are there. Such tools work with every app; what they send to it is for debuggable apps only.
+`screencap`, `screenrecord` and tools that show the screen leave windows black that forbid pictures (`FLAG_SECURE`), as on a phone, and `screencap` says so in `logcat`. In the window of Tinydroid and on the page of `--serve` they are there.
 
 Every app gets a new process of Tinydroid. `adb` stays connected over that, and `adb logcat` goes on with the lines of the next app, so it can be started before the app, as `flutter run` does it. So do the ports of `forward` and `reverse`, `screenrecord`, and the picture on another screen. What else is open ends when the app changes: a shell somebody types into, what it has started with `&`, `logcat | grep` inside the device (filter on the computer instead: `adb logcat | grep`), and other connections through a forwarded port.
 
 There is no debugger (JDWP) yet: "Run" in Android Studio works, "Debug" does not.
 
-The port is open to this computer only, and it does not ask for a key. The shell is that of a phone from the shop: it has no root and sees no data of apps that are not debuggable.
+The port is open to this computer only, and it does not ask for a key. The shell is that of a phone from the shop: it has no root. Only `run-as` does more than there: it opens the data of every app that is installed.
 
 `tinydroid --console` opens the same shell without adb. `help` lists what Tinydroid adds to it.
 
@@ -128,7 +128,7 @@ The port is open to this computer only, and it does not ask for a key. The shell
 | `--proxy URL` | reach the network through an HTTP proxy |
 | `--sim CC` | a SIM card from this country, such as `id`, to try an app with it; otherwise there is none |
 | `--data FOLDER`, `--sys FOLDER` | another place for apps and data, or for the system image |
-| `--script "..."` | without a window: wait, take pictures, measure, and use an app under development; `--help` lists the commands |
+| `--script "..."` | without a window: wait, take pictures, measure, and use an app; `--help` lists the commands |
 | `--log 2..7` | the least important message in the log: 2 is everything, 7 almost nothing |
 | `--check [FILE]` | only on Windows: try all parts, see [below](#when-something-goes-wrong) |
 
@@ -193,18 +193,16 @@ Caches of apps stay in memory and are not written to the disk. Everything else i
 
 An app that needs more than its budget of memory gets it. It is only asked to give back caches, as on a phone that is short of memory.
 
-## One device per computer
+## More than one device
 
-A computer runs one Tinydroid at a time, whichever user starts it, from whichever folder, and whatever the program is called.
+Each device needs a folder for its data and, if they are used in that way, ports of its own:
 
-- On Windows a second start brings the open window to the front and hands it the APK or address that you wanted to open. If another version is open, it asks whether to close that one.
-- On Linux a second start prints that Tinydroid is already running on this computer, and ends with code 3.
+    ./tinydroid --serve 8080 --adb 5555 --net --data one
+    ./tinydroid --serve 8081 --adb 5557 --net --data two
+
+- On Linux a folder has one device at a time, also when containers share it. A second start with the same one says which process has it, and ends with code 3.
+- On Windows a computer still runs one device. A second start brings the open window to the front and hands it the APK or address that you wanted to open. If another version is open, it asks whether to close that one.
 - In a browser a second tab waits until the first one is closed.
-- In a container Tinydroid starts only if it can tell that it is the only one on the computer. With Docker, `-v /dev/full:/dev/full` makes that possible: a file that all containers share says whether another one runs.
-
-This is part of the source code. There is no option, variable or file for it, because Tinydroid is meant for trying and developing apps, not for running many phones at once.
-
-To run the tests of an app on many devices at the same time, use the official emulator or a test lab.
 
 ## What Tinydroid does not do, and why
 
@@ -212,9 +210,7 @@ These limits are part of the source code as well. [CONTRIBUTING.md](../CONTRIBUT
 
 **No Google services.** Google Play Services and the Play Store belong to Google and are not included. Nothing pretends to be them either: an app that asks hears that the package is not there, as on every phone without Google. Many apps get along with that. Those that need Google to sign in, to receive push messages, for maps or for purchases do not, or only partly. A link to the Play Store shows a page that says so and offers F-Droid or your browser.
 
-**No automation of released apps.** A person at the window can do anything. A program can tap, type, and read the views of an app only while the app is debuggable, which is what Android Studio builds while you work on it, and what released apps are not. Our own home screen and settings are open to it as well. This holds for `adb`, for scripts, and for other apps. Pictures of the screen are not covered: `screencap` takes one of any app, as the button of your keyboard does. And what comes in through the window, or through the page of `--serve`, counts as a person; a program that moves the mouse cannot be told from one. Automating the apps of others is what bots do, and Tinydroid shall not be a tool for that. If you test your own app, use its debug build.
-
-**No root.** The shell has the rights that the shell of a phone has. `run-as` opens the data of debuggable apps.
+**No root.** The shell has the rights that the shell of a phone has, and `run-as` for every app.
 
 **No disguise.** The device says that it is Tinydroid. It does not take the name of another phone, does not claim that a store has installed an app, and reports no check as passed that it has not made. Apps that insist on a certified phone, as many banking apps and some games do, refuse to run. That is their decision, and we do not work around it.
 

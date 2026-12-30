@@ -1,11 +1,18 @@
 package id.tinydroid.dev;
 
 import android.app.Activity;
+import android.app.DownloadManager;
 import android.content.Intent;
 import android.graphics.Color;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkInfo;
+import android.net.Uri;
+import android.net.wifi.WifiManager;
 import android.os.Bundle;
 import android.util.Log;
 import android.view.*;
+import android.webkit.*;
 import android.widget.*;
 import java.io.*;
 import java.net.*;
@@ -71,6 +78,50 @@ public class Main extends Activity {
                     c.setSoTimeout(2000); c.connect(InetAddress.getByName(host), port);
                     c.send(new DatagramPacket("ping".getBytes(), 4)); DatagramPacket p = new DatagramPacket(new byte[99], 99); c.receive(p);
                     say("udp " + new String(p.getData(), 0, p.getLength()) + " from " + p.getAddress().getHostAddress());
+                }
+                break;
+            }
+            // the network as the device tells of it from now on
+            case "net": {
+                getSystemService(ConnectivityManager.class).registerDefaultNetworkCallback(new ConnectivityManager.NetworkCallback() {
+                    @Override public void onAvailable(Network n) { say("net available"); }
+                    @Override public void onLost(Network n) { say("net lost"); }
+                });
+                android.content.IntentFilter f = new android.content.IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
+                f.addAction(WifiManager.WIFI_STATE_CHANGED_ACTION); f.addAction(WifiManager.NETWORK_STATE_CHANGED_ACTION); f.addAction(Intent.ACTION_AIRPLANE_MODE_CHANGED);
+                registerReceiver(new android.content.BroadcastReceiver() { public void onReceive(android.content.Context c, Intent r) {
+                    switch (r.getAction()) {
+                        case ConnectivityManager.CONNECTIVITY_ACTION: say("net connected " + !r.getBooleanExtra(ConnectivityManager.EXTRA_NO_CONNECTIVITY, false)); break;
+                        case WifiManager.WIFI_STATE_CHANGED_ACTION: say("net wifi " + r.getIntExtra(WifiManager.EXTRA_WIFI_STATE, WifiManager.WIFI_STATE_UNKNOWN)); break;
+                        case WifiManager.NETWORK_STATE_CHANGED_ACTION: say("net " + ((NetworkInfo) r.getParcelableExtra(WifiManager.EXTRA_NETWORK_INFO)).getState()); break;
+                        case Intent.ACTION_AIRPLANE_MODE_CHANGED: say("net airplane " + r.getBooleanExtra("state", false));
+                    }
+                } }, f);
+                break;
+            }
+            // and what it says to whoever asks
+            case "online": {
+                ConnectivityManager c = getSystemService(ConnectivityManager.class);
+                NetworkInfo n = c.getActiveNetworkInfo();
+                say("online " + getSystemService(WifiManager.class).isWifiEnabled() + ' ' + (c.getActiveNetwork() != null) + ' ' + (n != null && n.isConnected()));
+                break;
+            }
+            // a connection that stays until somebody else ends it
+            case "holds": try (Socket c = new Socket(host, port)) { say("holds"); say("over " + c.getInputStream().read()); } break;
+            // a page that is seen: what it writes to its console, and why it is not there
+            case "web": runOnUiThread(() -> {
+                WebView w = new WebView(this); setContentView(w); w.getSettings().setJavaScriptEnabled(true);
+                w.setWebChromeClient(new WebChromeClient() { @Override public boolean onConsoleMessage(ConsoleMessage m) { say("web " + m.message()); return true; } });
+                w.setWebViewClient(new WebViewClient() { @Override public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) { say("web error " + e.getDescription()); } });
+                w.loadUrl(i.getStringExtra("url"));
+            }); break;
+            // what the DownloadManager says of a page, each time it says something else
+            case "load": {
+                DownloadManager m = getSystemService(DownloadManager.class);
+                long id = m.enqueue(new DownloadManager.Request(Uri.parse(i.getStringExtra("url"))));
+                for (int was = 0, st = 0; st != DownloadManager.STATUS_SUCCESSFUL && st != DownloadManager.STATUS_FAILED; Thread.sleep(100)) {
+                    try (android.database.Cursor c = m.query(new DownloadManager.Query().setFilterById(id))) { c.moveToFirst(); st = c.getInt(c.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS)); }
+                    if (st != was) say("load " + (was = st));
                 }
                 break;
             }

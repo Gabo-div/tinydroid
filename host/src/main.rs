@@ -100,7 +100,7 @@ impl Host for H {
     fn rss_kb(&self) -> (u64, u64) { let m = os::usage(); (m.0, m.1) }
     fn shown(&self) -> (u64, u64) { os::shown() }
     fn written(&self) -> (u64, u64) { (os::written(), disk::ram()) }
-    fn launch(&mut self, p: &tinydroid_core::vm::Program) -> Result<Box<dyn tinydroid_core::vm::Prog>, i32> { prog::start(p) }
+    fn launch(&mut self, p: &tinydroid_core::vm::Program) -> Result<Box<dyn tinydroid_core::vm::Prog>, i32> { prog::start(p, self.net.on) }
     fn resolve(&mut self, h: &str) -> Result<Vec<Vec<u8>>, i32> { self.net.resolve(h) }
     fn servers(&mut self) -> String { self.net.servers() }
     fn net_socket(&mut self, _f: i32, ty: i32) -> Result<i32, i32> { self.net.socket(ty) }
@@ -116,6 +116,7 @@ impl Host for H {
     fn net_poll(&mut self, h: i32) -> u16 { self.net.poll(h) }
     fn net_error(&mut self, h: i32) -> i32 { self.net.error(h) }
     fn net_close(&mut self, h: i32) { self.net.close(h) }
+    fn net_turn(&mut self, on: bool) -> bool { self.net.turn(on) }
     fn net_quiet(&mut self) -> u64 { self.net.quiet() }
     fn net_count(&mut self) -> [u64; 4] { self.net.count }
     fn vault(&mut self, name: &str, put: Option<&[u8]>) -> Option<Vec<u8>> { vault::keep(&self.data, name, put) }
@@ -215,9 +216,8 @@ const HELP: &str = "  --serve PORT     show the screen at http://localhost:PORT
   --link ADDRESS   from the browser of this computer: an address for an app that waits for one (always the last option)
   --console        a shell of the device, for commands such as fps, rate, game, rotate, pm, am, input (help lists them)
   --size WxH --dpi N --locale id-ID --565
-  --sys DIR --data DIR     system image and storage
+  --sys DIR --data DIR     system image and storage; every device that runs has a storage of its own
   --script \"...\"  headless: wait ms; tap x y; swipe x y x y ms; key n; text s; rotate 0|1; shot f.png; mem.
-                   What touches or reads an app (tap, swipe, key, text ...) works for apps under development (android:debuggable)
   --log 2..7       least important message to print";
 struct Opt { /* a window of X11 (unix/screen.rs) */ screen: bool, link: Option<String>, speaks: Option<String>, console: bool, #[cfg(windows)] window: bool, #[cfg(windows)] from: isize, #[cfg(windows)] died: Option<String>, #[cfg(windows)] rose: Option<(u32, u32)>, nopack: bool, program: bool, adb: Option<u16>, afds: Option<String>, serve: Option<u16>, fds: Option<String>, proxy: Option<String>, apk: String, apps: Vec<String>, open: Option<String>, age: f64, share: String, script: String, cfg: Config, trace: u32, sys: String, data: String, dex: String, quiet: i32, stats: bool }
 /// A number behind an option, or the program ends saying which option wanted one: a typo is no panic

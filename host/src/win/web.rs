@@ -180,7 +180,7 @@ fn controller(n: u32) {
     }
 }
 /// Events of the protocol that somebody wants to hear
-const EVENTS: [&str; 12] = ["Fetch.requestPaused", "Page.frameNavigated", "Page.navigatedWithinDocument", "Page.frameStartedLoading", "Page.frameStoppedLoading", "Page.domContentEventFired", "Page.loadEventFired", "Page.fileChooserOpened", "Runtime.bindingCalled", "Runtime.consoleAPICalled", "Inspector.targetCrashed", "Page.javascriptDialogClosed"];
+const EVENTS: [&str; 13] = ["Fetch.requestPaused", "Page.frameNavigated", "Page.navigatedWithinDocument", "Page.frameStartedLoading", "Page.frameStoppedLoading", "Page.domContentEventFired", "Page.loadEventFired", "Page.fileChooserOpened", "Runtime.bindingCalled", "Runtime.consoleAPICalled", "Inspector.targetCrashed", "Target.attachedToTarget", "Page.javascriptDialogClosed"];
 unsafe fn controller_there(h: &Hand, r: usize, ctl: usize) {
     let Some(p) = page(h.page) else { if ctl != 0 && r as R >= 0 { com!(ctl, 24); } return };
     if bad("controller", r as R) || ctl == 0 { over("the engine did not make a page"); return; }

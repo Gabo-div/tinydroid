@@ -126,6 +126,7 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
         if (WebEngine.fresh) { WebEngine.fresh = false; WebCookies.get().give(n); }
         say("Page.enable", null, null);
         if (WebEngine.LOUD) for (String s : new String[] { "Network", "Log" }) say(s + ".enable", null, null);
+        if (!Radio.on()) online(false);
         // without this the engine forgets with the next page what a page may call (addBinding), and nobody hears of its title, its height and its fields
         say("Runtime.enable", null, null);
         size();
@@ -152,6 +153,16 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
             for (Runnable r : l) r.run();
         });
     }
+    /** The switch of the Wi-Fi: without a network of the device a page reaches nothing either, and hears of it (navigator.onLine). */
+    void online(boolean on) {
+        if (!ready) return;
+        // frames of other sites are something of their own for the engine, and so are workers: it tells of each that is there or comes (Target.attachedToTarget), but not of those inside such a frame
+        say("Target.setAutoAttach", o("autoAttach", !on, "waitForDebuggerOnStart", false, "flatten", false), null);
+        if (!on) say("Network.enable", null, null);
+        say("Network.emulateNetworkConditions", line(on), null);
+        if (on && !WebEngine.LOUD) say("Network.disable", null, null);
+    }
+    private static JSONObject line(boolean on) { return o("offline", !on, "latency", 0, "downloadThroughput", -1, "uploadThroughput", -1); }
     private boolean every;
     /** Documents always wait for an answer, everything else only if the app wants to see it. */
     private void intercept(boolean all) {
@@ -298,6 +309,9 @@ public abstract class WebPage implements WebViewProvider, WebViewProvider.ViewDe
             case "Tinydroid.ready": setup(); break;
             case "Page.screencastFrame": picture(a); break;
             case "Fetch.requestPaused": paused(a); break;
+            case "Target.attachedToTarget":
+                for (JSONObject m : new JSONObject[] { o("id", 1, "method", "Network.enable"), o("id", 2, "method", "Network.emulateNetworkConditions", "params", line(false)) }) say("Target.sendMessageToTarget", o("sessionId", a.getString("sessionId"), "message", m.toString()), null);
+                break;
             case "Page.frameStartedLoading": if (a.optString("frameId").equals(frame) && progress == 100) progress(10); break;
             case "Page.frameNavigated": {
                 JSONObject f = a.getJSONObject("frame");

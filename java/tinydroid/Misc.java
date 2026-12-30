@@ -123,17 +123,23 @@ public final class Misc {
         public boolean setUnderlyingNetworksForVpn(Network[] n) { return Vpn.config() != null; }
         public LinkProperties getActiveLinkProperties() { return getLinkProperties(N); }
         int req = 1;
+        /** Whoever wants to hear about the network, by what he has asked for */
+        private static final java.util.LinkedHashMap<NetworkRequest, Messenger> ears = new java.util.LinkedHashMap<>();
         /** Tell the callback right away about the only network. */
         private NetworkRequest ask(NetworkCapabilities c, Messenger m, NetworkRequest.Type t) {
             NetworkRequest r = new NetworkRequest(c == null ? caps() : c, -1, req++, t);
-            if (online() && m != null) try {
-                Bundle b = new Bundle();
-                b.putParcelable("NetworkRequest", r); b.putParcelable("Network", N); b.putParcelable("NetworkCapabilities", caps()); b.putParcelable("LinkProperties", getLinkProperties(N));
-                Message x = Message.obtain(); x.what = ConnectivityManager.CALLBACK_AVAILABLE; x.arg1 = 0; x.setData(b);
-                m.send(x);
-            } catch (RemoteException e) { }
+            if (m != null) synchronized (ears) { ears.put(r, m); if (online()) tell(r, m, ConnectivityManager.CALLBACK_AVAILABLE); }
             return r;
         }
+        private static void tell(NetworkRequest r, Messenger m, int what) {
+            Bundle b = new Bundle();
+            b.putParcelable("NetworkRequest", r); b.putParcelable("Network", N); b.putParcelable("NetworkCapabilities", caps()); b.putParcelable("LinkProperties", Radio.link());
+            Message x = Message.obtain(); x.what = what; x.arg1 = 0; x.setData(b);
+            try { m.send(x); } catch (RemoteException e) { }
+        }
+        /** The only network has gone, or is there again. */
+        static void changed() { synchronized (ears) { ears.forEach((r, m) -> tell(r, m, online() ? ConnectivityManager.CALLBACK_AVAILABLE : ConnectivityManager.CALLBACK_LOST)); } }
+        public void releaseNetworkRequest(NetworkRequest r) { synchronized (ears) { ears.remove(r); } }
         public NetworkRequest requestNetwork(NetworkCapabilities c, Messenger m, int to, IBinder b, int legacy, String pkg) { return ask(c, m, c == null ? NetworkRequest.Type.TRACK_DEFAULT : NetworkRequest.Type.REQUEST); }
         public NetworkRequest listenForNetwork(NetworkCapabilities c, Messenger m, IBinder b, String pkg) { return ask(c, m, NetworkRequest.Type.LISTEN); }
     }

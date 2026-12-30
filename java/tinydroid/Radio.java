@@ -1,5 +1,6 @@
 package tinydroid;
 
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.net.*;
 import android.net.nsd.INsdManager;
@@ -22,6 +23,45 @@ final class Radio {
         for (String s : servers().split(",")) if (!s.isEmpty()) l.add(InetAddresses.parseNumericAddress(s));
         return l;
     }
+
+    // ---- the switch of the Wi-Fi: how it is stands in the settings of the device, and whoever changes them has turned it ----
+    /** As Android writes it down: 0 off, 1 on, 2 on although the device is in the airplane mode, 3 off because of that */
+    static boolean on() { String s = Settings.get().get("global", "wifi_on"); return "1".equals(s) || "2".equals(s); }
+    static void wifi(boolean on) { Settings.get().put("global", "wifi_on", !on ? "0" : flying() ? "2" : "1"); }
+    static boolean flying() { return "1".equals(Settings.get().get("global", "airplane_mode_on")); }
+    /** The airplane mode has begun or ended. The Wi-Fi goes with it, unless somebody has turned it by itself. */
+    static void flies() {
+        boolean now = flying();
+        String s = Settings.get().get("global", "wifi_on");
+        if (now ? "1".equals(s) : "2".equals(s) || "3".equals(s)) Settings.get().put("global", "wifi_on", now ? "3" : "1");
+        news(new Intent(Intent.ACTION_AIRPLANE_MODE_CHANGED).putExtra("state", now), 26);
+    }
+    private static boolean was = true;
+    /** The settings say how it is now: the network of the device goes by that, and apps hear of it. */
+    static synchronized void follow() {
+        boolean on = on(), had = Misc.online();
+        if (on == was) return;
+        was = on;
+        Sys.host("net " + (on ? 1 : 0));
+        int state = on ? WifiManager.WIFI_STATE_ENABLED : WifiManager.WIFI_STATE_DISABLED;
+        news(new Intent(WifiManager.WIFI_STATE_CHANGED_ACTION).putExtra(WifiManager.EXTRA_WIFI_STATE, state).putExtra(WifiManager.EXTRA_PREVIOUS_WIFI_STATE, state - 1), 26);
+        // (without --net there was none, and there is none)
+        if (Misc.online() == had) return;
+        news(new Intent(WifiManager.NETWORK_STATE_CHANGED_ACTION).putExtra(WifiManager.EXTRA_NETWORK_INFO, Misc.Net.wifi()), 26);
+        news(linked(), 24);
+        Misc.Net.changed();
+        WebEngine.main.post(() -> { for (int i = 0; i < WebEngine.pages.size(); i++) WebEngine.pages.valueAt(i).online(on); });
+        if (on) Loads.online();
+    }
+    /** What apps hear of the network since the first Android */
+    @SuppressWarnings("deprecation") static Intent linked() { return new Intent(ConnectivityManager.CONNECTIVITY_ACTION).putExtra(ConnectivityManager.EXTRA_NETWORK_INFO, Misc.Net.wifi()).putExtra(ConnectivityManager.EXTRA_NETWORK_TYPE, ConnectivityManager.TYPE_WIFI).putExtra(ConnectivityManager.EXTRA_NO_CONNECTIVITY, !Misc.online()); }
+    /** Apps that are made for this version of Android or a later one hear it only if they listen at the moment. */
+    private static void news(Intent i, int since) {
+        if (Am.get().app == null) return;
+        if (Pm.get().app.applicationInfo.targetSdkVersion >= since) i.addFlags(Intent.FLAG_RECEIVER_REGISTERED_ONLY);
+        Am.get().tell(i);
+    }
+
     static LinkProperties link() {
         LinkProperties l = new LinkProperties();
         l.setInterfaceName("wlan0");
@@ -34,7 +74,7 @@ final class Radio {
     }
 
     public abstract static class Wifi extends IWifiManager.Stub {
-        public int getWifiEnabledState() { return WifiManager.WIFI_STATE_ENABLED; }
+        public int getWifiEnabledState() { return on() ? WifiManager.WIFI_STATE_ENABLED : WifiManager.WIFI_STATE_DISABLED; }
         /** A good connection that has no name: Android tells it only to apps that may know the place. */
         public WifiInfo getConnectionInfo(String pkg, String feat) {
             WifiInfo i = new WifiInfo();

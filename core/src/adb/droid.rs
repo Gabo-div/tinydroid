@@ -135,7 +135,7 @@ pub async fn run(sh: &mut Sh, a: &[String], name: &str, fd: &Fds) -> Option<i32>
             let v: Vec<String> = std::iter::once("pm".to_string()).chain(a[k.min(a.len())..].iter().cloned()).collect();
             match v.get(1).map_or("", |x| x) { "install" => install(cx, sh, &v, fd).await, "install-create" | "install-write" | "install-commit" | "install-abandon" => session(cx, sh, &v, fd).await, _ => ask(&v).await }
         }
-        "cmd" => match arg(1) { "" | "-l" => say("Currently running services:\n  activity\n  package\n  settings\n  window\n".into()).await, "activity" => { let v = [&["am".to_string()], &a[2..]].concat(); return Box::pin(run(sh, &v, "am", fd)).await; } "settings" | "appops" | "content" | "uimode" | "clipboard" => ask(&a[1..]).await, "window" => { let v: Vec<String> = std::iter::once("wm".to_string()).chain(a[2..].iter().cloned()).collect(); return Box::pin(run(sh, &v, "wm", fd)).await; } "input" => input(cx, &a[1..], fd).await, "statusbar" | "notification" | "connectivity" | "wifi" | "phone" | "jobscheduler" | "overlay" | "shortcut" | "power" | "battery" | "deviceidle" | "device_config" | "stats" => err(format!("cmd: {} has no commands in Tinydroid\n", arg(1))).await, x => { err(format!("cmd: Can't find service: {x}\n")).await; 20 } },
+        "cmd" => match arg(1) { "" | "-l" => say("Currently running services:\n  activity\n  package\n  settings\n  window\n".into()).await, "activity" => { let v = [&["am".to_string()], &a[2..]].concat(); return Box::pin(run(sh, &v, "am", fd)).await; } "settings" | "appops" | "content" | "uimode" | "clipboard" | "connectivity" => ask(&a[1..]).await, "window" => { let v: Vec<String> = std::iter::once("wm".to_string()).chain(a[2..].iter().cloned()).collect(); return Box::pin(run(sh, &v, "wm", fd)).await; } "input" => input(cx, &a[1..], fd).await, "statusbar" | "notification" | "wifi" | "phone" | "jobscheduler" | "overlay" | "shortcut" | "power" | "battery" | "deviceidle" | "device_config" | "stats" => err(format!("cmd: {} has no commands in Tinydroid\n", arg(1))).await, x => { err(format!("cmd: Can't find service: {x}\n")).await; 20 } },
         "am" if arg(1) == "instrument" && a.iter().any(|x| x == "-w") => {
             let (c, o, e, any) = cx.hear(a, &fd.o).await;
             fd.o.write(cx, o.as_bytes()).await;
@@ -316,12 +316,12 @@ async fn meminfo(cx: &Cx, fd: &Fds) -> i32 {
 }
 /// Names of keys and their codes
 const KEYS: &str = "SOFT_LEFT=1 SOFT_RIGHT=2 HOME=3 BACK=4 CALL=5 ENDCALL=6 0=7 1=8 2=9 3=10 4=11 5=12 6=13 7=14 8=15 9=16 STAR=17 POUND=18 DPAD_UP=19 DPAD_DOWN=20 DPAD_LEFT=21 DPAD_RIGHT=22 DPAD_CENTER=23 VOLUME_UP=24 VOLUME_DOWN=25 POWER=26 CAMERA=27 CLEAR=28 COMMA=55 PERIOD=56 ALT_LEFT=57 ALT_RIGHT=58 SHIFT_LEFT=59 SHIFT_RIGHT=60 TAB=61 SPACE=62 EXPLORER=64 ENVELOPE=65 ENTER=66 DEL=67 GRAVE=68 MINUS=69 EQUALS=70 LEFT_BRACKET=71 RIGHT_BRACKET=72 BACKSLASH=73 SEMICOLON=74 APOSTROPHE=75 SLASH=76 AT=77 FOCUS=80 PLUS=81 MENU=82 NOTIFICATION=83 SEARCH=84 MEDIA_PLAY_PAUSE=85 MEDIA_STOP=86 MEDIA_NEXT=87 MEDIA_PREVIOUS=88 MEDIA_REWIND=89 MEDIA_FAST_FORWARD=90 MUTE=91 PAGE_UP=92 PAGE_DOWN=93 ESCAPE=111 FORWARD_DEL=112 CTRL_LEFT=113 CTRL_RIGHT=114 CAPS_LOCK=115 MOVE_HOME=122 MOVE_END=123 INSERT=124 FORWARD=125 MEDIA_PLAY=126 MEDIA_PAUSE=127 NUMPAD_ENTER=160 VOLUME_MUTE=164 APP_SWITCH=187 SLEEP=223 WAKEUP=224 SOFT_SLEEP=276 CUT=277 COPY=278 PASTE=279";
-/// `run-as`: a shell in the name of an app, in its folder, if the app is under development
+/// `run-as`: a shell in the name of an app, in its folder. (A phone does that only for apps under development.)
 pub async fn enter(sh: &Sh, p: &str) -> Result<Sh, String> {
     let cx = &sh.cx;
     if sh.uid != SHELL { return Err("run-as: only 'shell' or 'root' users can run this program\n".into()); }
     let Some(f) = apk(cx, p).await else { return Err(format!("run-as: unknown package: {p}\n")) };
-    if !crate::robot::debuggable(cx.vm(), &f) { return Err(format!("run-as: package not debuggable: {p}\n")); }
+    if f.starts_with("/system/") { return Err(format!("run-as: package not an application: {p}\n")); }
     let mut s = sh.clone();
     s.cwd = format!("/data/user/0/{p}");
     let _ = cx.system(|_| mkdirs(cx, &s.cwd));
@@ -337,8 +337,7 @@ async fn monkey(cx: &Cx, a: &[String], fd: &Fds) -> i32 {
     let val = |k: &str| a.iter().position(|x| x == k).and_then(|i| a.get(i + 1));
     let many = a.last().and_then(|x| x.parse::<u32>().ok()).unwrap_or(1);
     let Some(p) = val("-p").filter(|_| many > 1) else { let (c, o, e) = cx.java(a).await; fd.o.write(cx, o.as_bytes()).await; fd.e.write(cx, e.as_bytes()).await; return c; };
-    let Some(f) = apk(cx, p).await else { fd.o.write(cx, b"** No activities found to run, monkey aborted.\n").await; return 252 };
-    if !crate::robot::may(cx.vm(), p, &f) { fd.e.write(cx, format!("monkey: {}\n", crate::robot::why(p)).as_bytes()).await; return 1; }
+    if apk(cx, p).await.is_none() { fd.o.write(cx, b"** No activities found to run, monkey aborted.\n").await; return 252; }
     let (all, seed) = (val("--all").and_then(|x| x.parse().ok()).unwrap_or(many), val("-s").and_then(|x| x.parse::<u32>().ok()).unwrap_or(0));
     let rest = |n: u32| { let mut w = a[..a.len() - 1].to_vec(); if val("--all").is_none() { w.extend(["--all".into(), all.to_string()]); } w.push(n.to_string()); w };
     let wait = val("--throttle").and_then(|x| x.parse::<u64>().ok()).unwrap_or(0).clamp(5, 60_000) * 1_000_000;

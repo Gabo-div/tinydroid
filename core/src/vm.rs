@@ -380,6 +380,8 @@ pub trait Host {
     /// The error a connection ended with, 0 if there is none.
     fn net_error(&mut self, _h: i32) -> i32 { 111 }
     fn net_close(&mut self, _h: i32) {}
+    /// The Wi-Fi of the device is turned on or off. Is there a network now?
+    fn net_turn(&mut self, _on: bool) -> bool { false }
     /// For how long there has been no traffic, in ns
     fn net_quiet(&mut self) -> u64 { 1_000_000_000 }
     /// Bytes and packets that came, bytes and packets that went, since the start

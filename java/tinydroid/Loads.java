@@ -37,10 +37,13 @@ public final class Loads extends ContentProvider {
     }
     private static boolean known(String c) { for (String s : COLS) if (s.equals(c) || s.startsWith(c + " ")) return true; return false; }
 
-    /** What was under way when the app was left goes on. */
-    @Override public boolean onCreate() {
+    private static Loads me;
+    @Override public boolean onCreate() { me = this; resume(); return true; }
+    /** There is a network again. */
+    static void online() { if (me != null) me.resume(); }
+    /** What was under way when the app was left, or waits for a network, goes on. */
+    private void resume() {
         if (new File("/data/user_de/0/" + Pm.get().app.packageName, "downloads.db").exists()) db(d -> { try (Cursor c = d.rawQuery("SELECT _id FROM d WHERE status BETWEEN 190 AND 196 AND control=0", null)) { while (c.moveToNext()) fetch(c.getLong(0)); } return null; });
-        return true;
     }
     private synchronized void fetch(long id) {
         if (!busy.add(id)) return;
@@ -48,8 +51,8 @@ public final class Loads extends ContentProvider {
         pool.execute(() -> {
             boolean good = false;
             try { run(id); good = true; } catch (RuntimeException e) { android.util.Log.w("tinydroid", "download", e); } finally { synchronized (this) { busy.remove(id); } }
-            // somebody has asked for it again when it was over, but still in the list
-            if (good) try (Cursor c = query(Uri.parse("content://downloads/all_downloads/" + id), new String[] { "_id" }, "status=190 AND control=0", null, null)) { if (c.moveToFirst()) fetch(id); }
+            // somebody has asked for it again when it was over, or there was a network again, but it was still in the list
+            if (good) try (Cursor c = query(Uri.parse("content://downloads/all_downloads/" + id), new String[] { "_id" }, "status IN (190" + (Misc.online() ? ",195" : "") + ") AND control=0", null, null)) { if (c.moveToFirst()) fetch(id); }
         });
     }
     private static long number(Uri u) { try { return Long.parseLong(u.getLastPathSegment()); } catch (RuntimeException e) { return -1; } }
@@ -115,11 +118,11 @@ public final class Loads extends ContentProvider {
             if (!c.moveToFirst()) return;
             url = c.getString(0); hint = c.getString(1); head = c.getString(2); title = c.getString(3); mime = c.getString(4); data = c.getString(5); dest = c.getInt(6); show = c.getInt(7);
         }
-        if (!Misc.online()) { set(id, "status", 195); return; }
         int bad = 491;
         String why = "";
         for (int turn = 0; turn < 4; turn++) {
             if (turn > 0) { set(id, "status", 194); try { Thread.sleep(700L << turn); } catch (InterruptedException e) { return; } }
+            if (!Misc.online()) { set(id, "status", 195); return; }
             HttpURLConnection c = null;
             try {
                 have = data != null ? new File(data).length() : 0;

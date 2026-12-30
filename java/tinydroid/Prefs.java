@@ -120,6 +120,10 @@ public final class Prefs {
     public static boolean straight() { return !get("straight", "1").equals("0"); }
     public static void straight(boolean on) { put("straight", on ? null : "0"); }
 
+    /** Do apps reach anything beyond the device? */
+    public static boolean wifi() { return Radio.on(); }
+    public static void wifi(boolean on) { Radio.wifi(on); }
+
     // ---- where the device is (Place) ----
     /** Languages, the best one first, with commas between them; "": those of the computer */
     public static String languages() { return get("languages", ""); }

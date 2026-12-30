@@ -1,5 +1,5 @@
-"""adb.py <tinydroid binary> <image> [part...]: Tinydroid as the tools of somebody who writes an app see it, with the real adb: what a program may do to an
-app under development and to no other, what a shell may see, connections in both directions, and what Android Studio, Gradle, Flutter and React Native
+"""adb.py <tinydroid binary> <image> [part...]: Tinydroid as the tools of somebody who writes an app see it, with the real adb: what a program does to an
+app, be it under development or as people get it, what a shell may see, connections in both directions, and what Android Studio, Gradle, Flutter and React Native
 send. The app is tests/dev, built three times: under development, released, and tests for it that somebody else has signed. ADB=<client>, PORT, KEEP=1: the log stays.
 adb.py halves <port>: a message that comes in two halves, which the real adb does only once in a while"""
 import contextlib, hashlib, os, re, select, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
@@ -80,7 +80,7 @@ class Device:
         self.front(HOME)
     @contextlib.contextmanager
     def away(self):
-        """A computer has one device: while something starts one of its own, this one is not there"""
+        """This device is not there: something else has its port, or a new process begins with its data"""
         self.p.terminate(); self.p.wait()
         try: yield
         finally: self.go()
@@ -140,7 +140,6 @@ class Device:
         for l in [l for l in t.split('\n') if re.search('panicked|SIGSEGV', l)][:5]: print(l)
         shutil.copy(f'{self.dir}/log', '/tmp/adb-dev.log'); shutil.rmtree(self.dir)
 
-NOT = f'{re.escape(REL)} is not debuggable. Tinydroid automates only apps under development.$'
 class Page:
     """The screen as a browser gets it from --serve: a web socket"""
     def __init__(self, port):
@@ -197,45 +196,34 @@ def quiet(d):
         for k, v in l.items(): d.ok(f'at rest: {k}', max(v) < .4, v)
         p.s.close(); d.p.terminate(); d.p.wait()
 def hands(d):
-    """What a program does to an app"""
+    """What a program does to an app, be it under development or as people get it"""
     asks = lambda: re.search('mCurrentFocus=.*tinydroid.Ask', d.out('dumpsys window'))
     d.says('input on the home screen', 0, '^$', 'shell', 'input keyevent WAKEUP')
     d.says('uiautomator on the home screen', 0, 'dumped to: /sdcard/window_dump.xml', 'shell', 'uiautomator dump')
-    d.open(DEV)
-    d.says('input: tap', 0, '^$', 'shell', 'input tap 200 200'); d.hears('the button hears it', '^pressed 1$')
-    d.says('input: a finger in steps', 0, '^$', 'shell', 'input motionevent DOWN 200 200; input motionevent UP 200 200'); d.hears('and that', '^pressed 2$')
-    d.says('cmd input', 0, '^$', 'shell', 'cmd input tap 200 200'); d.hears('and that, too', '^pressed 3$')
-    d.sh('input tap 200 540; input text a%sb'); d.says('uiautomator dump', 0, 'dumped to', 'shell', 'uiautomator dump /sdcard/x.xml')
-    t = {x.get('text'): x for x in XML.fromstring(d.out('cat /sdcard/x.xml')).iter('node')}
-    d.ok('what is on the screen', {'pressed 3', 'a b'} <= set(t) and t['pressed 3'].get('package') == DEV, list(t))
-    d.like('its views', 'android.widget.EditText', d.out('dumpsys activity top'))
-    d.says('monkey: events', 0, '^Events injected: 60$', 'shell', f'monkey -p {DEV} -s 7 --throttle 5 60')
-    d.sh('am start -n %s/id.tinydroid.dev.Main --es do ask' % DEV); d.ok('the question is there', d.until(asks), d.out('dumpsys window'))
-    d.out('uiautomator dump /sdcard/x.xml'); b = [x.get('bounds') for x in XML.fromstring(d.out('cat /sdcard/x.xml')).iter('node') if x.get('text', '').upper() == 'ALLOW']
-    x = [int(v) for v in re.findall(r'\d+', b[0])] if b else [0] * 4; d.says('a question above an app under development', 0, '^$', 'shell', f'input tap {(x[0] + x[2]) // 2} {(x[1] + x[3]) // 2}'); d.hears('and its answer', '^allowed true$')
+    for p, n in (DEV, ''), (REL, 'released: '):
+        d.open(p)
+        d.says(f'{n}input: tap', 0, '^$', 'shell', 'input tap 200 200'); d.hears(f'{n}the button hears it', '^pressed 1$')
+        d.says(f'{n}input: a finger in steps', 0, '^$', 'shell', 'input motionevent DOWN 200 200; input motionevent UP 200 200'); d.hears(f'{n}and that', '^pressed 2$')
+        d.says(f'{n}cmd input', 0, '^$', 'shell', 'cmd input tap 200 200'); d.hears(f'{n}and that, too', '^pressed 3$')
+        d.sh('input tap 200 540; input text a%sb'); d.says(f'{n}uiautomator dump', 0, 'dumped to', 'shell', 'uiautomator dump /sdcard/x.xml')
+        t = {x.get('text'): x for x in XML.fromstring(d.out('cat /sdcard/x.xml')).iter('node')}
+        d.ok(f'{n}what is on the screen', {'pressed 3', 'a b'} <= set(t) and t['pressed 3'].get('package') == p, list(t))
+        d.like(f'{n}its views', 'android.widget.EditText', d.out('dumpsys activity top'))
+        d.says(f'{n}monkey: events', 0, '^Events injected: 60$', 'shell', f'monkey -p {p} -s 7 --throttle 5 60')
+        d.sh(f'am start -n {p}/id.tinydroid.dev.Main --es do ask'); d.ok(f'{n}the question is there', d.until(asks), d.out('dumpsys window'))
+        d.out('uiautomator dump /sdcard/x.xml'); b = [x.get('bounds') for x in XML.fromstring(d.out('cat /sdcard/x.xml')).iter('node') if x.get('text', '').upper() == 'ALLOW']
+        x = [int(v) for v in re.findall(r'\d+', b[0])] if b else [0] * 4; d.says(f'{n}a question above the app', 0, '^$', 'shell', f'input tap {(x[0] + x[2]) // 2} {(x[1] + x[3]) // 2}'); d.hears(f'{n}and its answer', '^allowed true$')
     # what comes while the device goes over to another app is not lost
     d.sh('input keyevent HOME'); d.says('a command between two apps', 0, '^Starting: ', 'shell', f'am start -n {REL}/id.tinydroid.dev.Main'); d.ok('and it is done', d.front(REL), d.out('dumpsys window'))
-    # the same app, as people get it
-    d.open(REL)
-    for n, c in {'tap': 'input tap 200 200', 'a key': 'input keyevent 3', 'text': 'input text a', 'swipe': 'input swipe 200 900 200 200 100', 'a finger in steps': 'input motionevent DOWN 200 200', 'another way': 'cmd input tap 200 200', 'by its path': '/system/bin/input tap 200 200'}.items(): d.says(f'released: {n}', 1, '^input: ' + NOT, 'shell', c)
-    d.says('released: uiautomator', 1, '^uiautomator: ' + NOT, 'shell', 'uiautomator dump /sdcard/y.xml'); d.says('released: nothing was written', 1, 'No such file', 'shell', 'ls /sdcard/y.xml')
-    d.says('released: monkey', 1, '^monkey: ' + NOT, 'shell', f'monkey -p {REL} 50')
-    s = d.out('dumpsys activity top'); d.ok('released: its views', 'android.widget' not in s and 'DecorView' not in s and re.search(NOT, s, re.M), s)
-    d.sh('am start -n %s/id.tinydroid.dev.Main --es do ask' % REL); d.ok('released: the question is there', d.until(asks), d.out('dumpsys window'))
-    d.says('released: a program allows nothing', 1, '^input: ' + NOT, 'shell', 'input tap 610 723')
-    # nothing that can be set changes that
-    for c in ('setprop ro.debuggable 1', f'setprop debug.{REL} 1', 'settings put global adb_enabled 1', f'am set-debug-app {REL}', f'pm grant {REL} android.permission.INJECT_EVENTS'): d.sh(c)
-    d.says('released: whatever was set', 1, '^input: ' + NOT, 'shell', 'input tap 200 200'); s = d.out('logcat -d -v raw -s Dev'); d.ok('released: it has heard nothing', 'pressed' not in s and 'allowed true' not in s, s)
-    # to open and to look is allowed
-    d.says('monkey that only opens an app', 0, '^Events injected: 1$', 'shell', f'monkey -p {REL} -c android.intent.category.LAUNCHER 1'); d.eq('released: a picture', d.picture()[:2], (720, 1280))
+    d.says('monkey that only opens an app', 0, '^Events injected: 1$', 'shell', f'monkey -p {DEV} -c android.intent.category.LAUNCHER 1'); d.ok('and it is there', d.front(DEV), d.out('dumpsys window')); d.eq('a picture', d.picture()[:2], (720, 1280))
 def scripts(d):
     """The commands of --script"""
     with d.away(): scripted(d)
 def scripted(d):
     def run(apk, s): r = subprocess.run([*d.args[:3], '--data', d.dir + '/script', '--no-adb', apk, '--script', s], capture_output=True, text=True, timeout=60); return r.returncode, r.stdout + r.stderr
-    c, s = run(APK['dev'], 'until Main 9000; wait 300; tap 200 200; wait 300; key 4; wait 200; mem'); d.ok('a script taps', c == 0 and 'Dev: pressed 1' in s, s[-900:])
+    for n in 'dev', 'rel': c, s = run(APK[n], 'until Main 9000; wait 300; tap 200 200; wait 300; key 4; wait 200; mem'); d.ok(f'{n}: a script taps', c == 0 and 'Dev: pressed 1' in s, s[-900:])
     for x in ('tap 200 200', 'press 200 200 10', 'release 1 1', 'swipe 1 1 2 2 100', 'key 4', 'text a', 'hold 4 10', 'open 200 200', 'finger 1 1 1 2 2 1 1', 'roam 3 1', 'views'):
-        c, s = run(APK['rel'], f'until Main 9000; wait 100; {x}; say still there; mem'); w = x.split()[0]; d.ok(f'released: script, {w}', c == 1 and re.search(f'^error: {w}: {NOT}', s, re.M) and 'mem :' not in s and 'pressed' not in s, s[-900:])
+        c, s = run(APK['rel'], f'until Main 9000; wait 100; {x}; say still there'); d.ok(f'released: script, {x.split()[0]}', c == 0 and '== still there' in s and not re.search('^error: ', s, re.M), s[-900:])
 
 def instrument(d):
     """`am instrument`, as Gradle and Android Studio run it"""
@@ -276,8 +264,7 @@ def instrument(d):
             else: last = (v.get(1, 0), zig(v.get(3, 0)), b'Tests run: 6' in entries(v[4])['stream'])
     except (KeyError, IndexError, AssertionError) as e: got = f'{e!r} in {b[:300]}'
     d.eq('instrument -m', (got, last), (good, (0, -1, True)))
-    # tests of an app as people get it, by whoever made it: they run, but have no hands
-    c, s = run('-r', REL); d.eq('released: its tests run, and use nothing', results(s), good | dict.fromkeys(('tap', 'tree', 'keys'), -2)); d.eq('released: and hear why', s.count('java.lang.SecurityException: ' + NOT.replace('\\', '')[:-1]), 6)
+    c, s = run('-r', REL); d.eq('released: its tests, by whoever made it', (c, results(s)), (0, good))
     # by somebody else
     no = f'Permission Denial: starting instrumentation ComponentInfo{{id.tinydroid.other/{T}}} from pid=\\d+, uid=\\d+ not allowed because package id.tinydroid.other does not have a signature matching the target {DEV}'.replace('{', '\\{').replace('}', '\\}')
     d.says('tests that somebody else has signed', 255, f'^INSTRUMENTATION_STATUS: Error={no}\nINSTRUMENTATION_STATUS: id=ActivityManagerService\nINSTRUMENTATION_STATUS_CODE: -1\n(.|\n)*^java.lang.SecurityException: {no}$', 'shell', f'am instrument -w -r id.tinydroid.other/{T}')
@@ -354,9 +341,7 @@ def beside(d):
     d.open(DEV)
     with serves() as h: d.open(REL); d.ok('it ends with the process', ends(h), h[1]())
     d.eq('and still lies in the same place', d.out(f'pm path {H}'), at); d.eq('all of it', d.out(f'wc -c < {at[8:]}'), str(os.path.getsize(helper())))
-    # an app as people get it: the helper runs, but has neither eyes nor hands
-    no = 'java.lang.SecurityException: ' + NOT.replace('\\', '')[:-1]
-    with serves(): d.eq('released: no eyes', ask('tree'), no); d.eq('released: no fingers', ask('tap 200 200'), no); s = d.out('logcat -d -v raw -s Dev'); d.ok('released: it has felt nothing', 'pressed' not in s, s)
+    with serves(): d.eq('released: fingers', ask('tap 200 200'), 'true'); d.hears('released: and the app feels them', '^pressed 1$'); d.eq('released: eyes', ask('tree'), f'{REL}|Dev|PRESS|pressed 1')
     d.a('uninstall', H); d.says('one that is gone', 1, 'INSTRUMENTATION_FAILED', 'shell', start())
 
 def shell(d):
@@ -377,7 +362,7 @@ def shell(d):
     d.eq('run-as: a shell that reads commands', d.a('shell', f'run-as {DEV}', input=b'id -u\ncat files/a\nexit 3\n'), (3, '10085\none'))
     d.eq('run-as: at a terminal, and back', ' '.join(re.findall('u\\d+', d.raw('shell', '-tt', input=f'echo u$(id -u)\nrun-as {DEV}\necho u$(id -u)\nexit\necho u$(id -u)\nexit\n'.encode()).stdout.decode())), 'u2000 u10085 u2000')
     d.says('run-as: over when it is over', 1, 'Permission denied', 'shell', f'run-as {DEV} true; cat /data/data/{DEV}/files/a'); d.says('run-as: not another app', 1, 'Permission denied', 'shell', f'run-as {DEV} ls /data/data/{REL}')
-    d.says('run-as: a released app', 1, f'^run-as: package not debuggable: {REL}$', 'shell', f'run-as {REL} ls'); d.says('run-as: the home screen', 1, f'^run-as: package not debuggable: {HOME}$', 'shell', f'run-as {HOME} ls'); d.says('run-as: nobody', 1, '^run-as: unknown package: no.such$', 'shell', 'run-as no.such ls')
+    d.eq('run-as: a released app', d.out(f"run-as {REL} sh -c 'id -u; pwd; echo one > files/a; cat files/a'; run-as {DEV} cat /data/data/{REL}/files/a 2>&1 | grep -c 'Permission denied'"), f'10085\n/data/user/0/{REL}\none\n1'); d.says('run-as: the home screen', 1, f'^run-as: package not an application: {HOME}$', 'shell', f'run-as {HOME} ls'); d.says('run-as: nobody', 1, '^run-as: unknown package: no.such$', 'shell', 'run-as no.such ls')
     # a program of our own is the same user
     if shutil.which('clang') and shutil.which('ld.lld'):
         c = f'{d.dir}/p.c'; open(c, 'w').write('int open(const char *, int, ...); int getuid(void); int printf(const char *, ...); int main(int n, char **a) { for (int i = 1; i < n; i++) printf("%d ", open(a[i], 0) >= 0); printf("%d\\n", getuid()); return 0; } extern void exit(int); void _start(void) { __asm__("mov x0, sp\\n b go"); } void go(long *s) { exit(main(*s, (char **) (s + 1))); }')
@@ -401,8 +386,7 @@ def installer(d):
     d.ok('and says yes', d.until(lambda: press('Install')), d.out('cat /sdcard/x.xml')); d.hears('it is installed', '^status 0$')
     d.like('pm list packages -i', f'^package:{REL}  installer={DEV}$', d.out('pm list packages -i')); d.eq('the app that was brought knows by whom', said(REL), DEV)
     d.a('uninstall', DEV); d.eq('a store that is gone is none', said(REL), 'null')
-    # a released app that wants to bring one: that is for a person to allow
-    d.open(REL, '--es do bring --es file /data/local/tmp/x.apk'); d.hears('released: somebody is asked', '^status -1$'); d.says('released: a program does not say yes', 1, '^input: ' + NOT, 'shell', 'input tap 600 700'); d.a('install', '-r', APK['dev'])
+    d.a('push', APK['dev'], '/data/local/tmp/x.apk'); d.open(REL, '--es do bring --es file /data/local/tmp/x.apk'); d.hears('released: somebody is asked', '^status -1$'); d.ok('released: and says yes', d.until(lambda: press('Install')), d.out('cat /sdcard/x.xml')); d.hears('released: it is installed', '^status 0$'); d.a('install', '-r', APK['dev'])
 
 def pictures(d):
     """Windows that nobody may take a picture of are black, and what lies above them is not"""
@@ -485,6 +469,59 @@ def network(d):
     # when adb goes, so do its listeners
     d.a('reverse', 'tcp:8081', f'tcp:{W}'); d.a('disconnect', d.name, dev=False); d.until(lambda: 'connected to' in d.a('connect', d.name, dev=False)[1]); d.eq('reverse: gone with the connection', d.a('reverse', '--list'), (0, ''))
 
+def wifi(d):
+    """The switch of the Wi-Fi, and the airplane mode: what the settings say, what an app hears of it, and what becomes of its connections"""
+    import http.server
+    # a page that says whether it reaches its server, and so does a frame of another site in it
+    script = b"""<body><script>
+        let was; const outer = window == parent, say = s => outer ? console.log(s) : parent.postMessage('frame ' + s, '*'); onmessage = e => say(e.data);
+        if (outer) document.body.appendChild(document.createElement('iframe')).src = `http://localhost:${location.port}/script`;
+        setInterval(async () => { let s; try { await fetch('/a', { cache: 'no-store' }); s = 'reaches it ' } catch (e) { s = 'reaches nothing ' } s += navigator.onLine; if (s != was) say(was = s) }, 200)
+        </script>"""
+    class Page(http.server.BaseHTTPRequestHandler):
+        def do_GET(s): b = script if s.path == '/script' else s.path.encode(); s.send_response(200); s.send_header('Content-Type', 'text/html'); s.send_header('Content-Length', str(len(b))); s.end_headers(); s.wfile.write(b)
+        def log_message(s, *a): pass
+    web = http.server.ThreadingHTTPServer(('127.0.0.1', 0), Page); W = web.server_address[1]; threading.Thread(target=web.serve_forever, daemon=True).start()
+    q = socket.create_server(('127.0.0.1', 0)); H = q.getsockname()[1]
+    says = lambda: d.out('for k in wifi_on airplane_mode_on mobile_data; do settings get global $k; done').split('\n')
+    def asks(what, *a, pkg=DEV): d.out('logcat -c'); d.out(f'am start -n {pkg}/id.tinydroid.dev.Main --es do {what} ' + ' '.join(a))
+    def online(what, on, pkg=DEV): asks('online', pkg=pkg); d.hears(what, '^online' + f' {str(on).lower()}' * 3 + '$')
+    def gets(what, rx, url): asks('get', f"--es tag t --es url '{url}'"); d.hears(what, rx)
+    def turns(what, command, state, *news):
+        """The command says nothing, the settings are like that afterwards, and this is what the app hears"""
+        d.out('logcat -c'); d.says(what, 0, r'\A\Z', 'shell', command); d.eq(f'{what}: the settings', says(), state)
+        for n in news: d.hears(f'{what}: {n}', f'^{n}$')
+    OFF, ON = ('net lost', 'net wifi 1', 'net DISCONNECTED', 'net connected false'), ('net available', 'net wifi 3', 'net CONNECTED', 'net connected true')
+    page, fan = f'http://10.0.2.2:{W}/a', lambda: d.picture()[2](646, 28)
+    d.open(DEV); d.eq('at first', says(), ['1', '0', '0']); online('there is a network', True); gets('a page', '^got t ', page); d.a('reverse', 'tcp:8081', f'tcp:{W}'); bright = fan()
+    asks('net'); d.hears('an app listens', '^net available$'); asks('holds', f'--es host 10.0.2.2 --ei port {H}'); d.hears('a connection', '^holds$')
+    turns('off', 'svc wifi disable', ['0', '0', '0'], *OFF, 'holds: java.net.SocketException: Software caused connection abort'); d.ok('off: one sees it', d.until(lambda: fan() != bright, 5), bright)
+    online('off: there is none', False); gets('off: an address', '^get: java.net.ConnectException: Failed to connect to /10.0.2.2:', page); gets('off: a name', '^get: java.net.UnknownHostException', 'http://example.org/'); gets('off: what adb reverse brings is still there', '^got t ', 'http://localhost:8081/a')
+    d.open(REL); online('off: the next app', False, REL)
+    with d.away(): pass
+    d.eq('off: after a new start', says(), ['0', '0', '0']); d.open(DEV); online('off: an app after a new start', False)
+    asks('net'); d.hears('off: an app that begins to listen', '^net connected false$'); asks('load', f'--es url {page}'); d.hears('off: a download waits', '^load 4$')
+    turns('on', 'svc wifi enable', ['1', '0', '0'], *ON, 'load 8'); d.ok('on: one sees it', d.until(lambda: fan() == bright, 5), (fan(), bright)); online('on: there is a network', True); gets('on: a page', '^got t ', page)
+    turns('on once more', 'svc wifi enable', ['1', '0', '0']); time.sleep(.5); d.eq('on once more: nothing is new', d.out('logcat -d -v raw -s Dev'), '')
+    turns('mobile data', 'svc data enable', ['1', '0', '1']); turns('no mobile data', 'svc data disable', ['1', '0', '0'])
+    air = 'cmd connectivity airplane-mode'; d.says('on the ground', 0, r'\Adisabled\Z', 'shell', air); turns('in the air', f'{air} enable', ['3', '1', '0'], 'net airplane true', *OFF); d.says('in the air: it says so', 0, r'\Aenabled\Z', 'shell', air)
+    turns('Wi-Fi in the air', 'svc wifi enable', ['2', '1', '0'], *ON); turns('down again', f'{air} disable', ['1', '0', '0'], 'net airplane false'); online('down again: there is a network', True)
+    turns('off on the ground', 'svc wifi disable', ['0', '0', '0'], *OFF); turns('off in the air', f'{air} enable', ['0', '1', '0'], 'net airplane true'); turns('off after the flight', f'{air} disable', ['0', '0', '0'], 'net airplane false'); online('off after the flight: there is none', False)
+    turns('by the settings', 'settings put global wifi_on 1', ['1', '0', '0'], *ON); online('by the settings: there is a network', True)
+    for c, code in (('svc wifi', 1), ('svc data maybe', 1), (f'{air} maybe', 255)): d.says(f'no: {c}', code, r'\[enable\|disable\]', 'shell', c)
+    # pages, if there is a browser for them
+    if os.environ.get('TINYDROID_BROWSER') or any(shutil.which(x) for x in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser')):
+        goes, page, frame = f'--es url http://10.0.2.2:{W}/script', 'web reaches ', 'web frame reaches '
+        asks('web', goes); d.hears('a page of the internet', f'^{page}it true$', 30); d.hears('a frame of another site in it', f'^{frame}it true$')
+        turns('off with a page', 'svc wifi disable', ['0', '0', '0'], page + 'nothing false', frame + 'nothing false'); turns('on with a page', 'svc wifi enable', ['1', '0', '0'], page + 'it true', frame + 'it true')
+        turns('off before a page', 'svc wifi disable', ['0', '0', '0'], page + 'nothing false'); asks('web', goes); d.hears('a page that begins without a network', '^web error net::ERR_INTERNET_DISCONNECTED$'); turns('on after a page', 'svc wifi enable', ['1', '0', '0'])
+    # the switch in the settings of the device
+    def row(): m = re.search(r'content-desc="Wi-Fi"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.out('uiautomator dump /dev/tty')); return m and [int(x) for x in m.groups()]
+    d.out(f'am start -n {HOME}/.Settings'); d.front(HOME)
+    if d.ok('the device has a switch, too', d.until(lambda: row() or d.out('input swipe 360 1000 360 500 200; sleep 1') and None, 60)):
+        for n in '01': l, t, r, b = row(); d.out(f'input tap {(l + r) // 2} {(t + b) // 2}'); d.ok(f'pressed: {n}', d.until(lambda: says()[0] == n, 5), says())
+    d.out('svc wifi enable'); d.a('reverse', '--remove-all'); web.shutdown(); q.close()
+
 def streams(d):
     """`adb logcat` that was there before the app goes on in the process of the app, and what Flutter does with that"""
     reads = d.reads
@@ -560,11 +597,9 @@ def looks(d):
     d.sh('cmd window user-rotation lock 1'); d.eq('lying', app(), 'light light 1.0 28.0 lying'); d.eq('and everybody knows it', held(), ('1', ['1']))
     d.sh('settings put system accelerometer_rotation 0; settings put system user_rotation 0'); d.eq('upright again, by the settings', app(), 'light light 1.0 28.0 upright'); d.eq('and that, too', held(), ('0', ['0']))
     d.eq('it stays on', (d.sh('svc power stayon true'), d.out('settings get global stay_on_while_plugged_in'), d.sh('svc power stayon false'), d.out('settings get global stay_on_while_plugged_in')), ((0, ''), '7', (0, ''), '0'))
-    # what is copied is for whoever sees the app: not for a program that is before one that people have
     d.eq('copied', (d.sh("cmd clipboard set text 'a\u00f1  b'"), d.sh('cmd clipboard get text')), ((0, ''), (0, 'a\u00f1  b'))); d.sh('input tap 200 540; input keyevent 279'); d.ok('and pasted', d.until(lambda: 'text="a\u00f1  b"' in d.out('uiautomator dump /dev/tty')), d.out('uiautomator dump /dev/tty'))
-    d.open(REL)
-    for x in ('get text', 'set text c'): d.says(f'released: clipboard {x}', 1, '^clipboard: ' + NOT, 'shell', f'cmd clipboard {x}')
-    d.open(DEV); d.eq('it was not changed', d.out('cmd clipboard get text'), 'a\u00f1  b'); d.eq('an empty one', (d.sh("cmd clipboard set text ''"), d.sh('cmd clipboard get text')), ((0, ''), (0, '')))
+    d.open(REL); d.eq('released: what was copied, and something else', (d.sh('cmd clipboard get text'), d.sh('cmd clipboard set text c'), d.sh('cmd clipboard get text')), ((0, 'a\u00f1  b'), (0, ''), (0, 'c')))
+    d.open(DEV); d.eq('the next app has that, too', d.out('cmd clipboard get text'), 'c'); d.eq('an empty one', (d.sh("cmd clipboard set text ''"), d.sh('cmd clipboard get text')), ((0, ''), (0, '')))
     # every app that can be opened
     q = 'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER'; s = d.out(q); l = re.findall(r'^    (\S+)/\S+$', s, re.M); one = '    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n    '
     d.ok('the apps', {DEV, REL} <= set(l) and HOME not in l and len(set(l)) == len(l) and s.startswith(f'{len(l)} activities found:\n  Activity #0:\n{one}'), s); d.eq('one of them', d.out(f'{q} -p {DEV}'), f'1 activities found:\n  Activity #0:\n{one}{DEV}/.Main'); d.eq('only its name', d.out(q.replace('--brief', '--components') + f' {DEV}'), f'{DEV}/.Main'); d.eq('none', d.sh(f'{q} -p no.such'), (0, 'No activities found'))
@@ -692,7 +727,7 @@ def film(d):
         # the device goes over to another app, and with it the film
         n = len(f.all); f.finger(0, 200, 200); d.open(REL); f.finger(1, 200, 200); d.ok('another app: the film goes on', wait(lambda: 'key' in f.kinds(n), 12) and not f.over and f.p.poll() is None, (f.kinds(n), f.over, open(f.out).read())); f.same('and shows that one'); d.ok('it has the size that it had', 'session' not in f.kinds(), f.kinds(n))
         t = [x[2] for x in f.all if x[1] in ('key', 'delta')]; d.ok('time goes on there, too', t == sorted(t), t[-9:])
-        f.tap(200, 200); f.key(4); d.ok('released: nobody presses a button', not d.heard('^pressed', 1) and d.out(f'pidof {REL}') == '4321', d.last)
+        f.tap(200, 200); d.hears('released: a finger', '^pressed 1$'); f.key(4); d.ok('released: a key', d.front(HOME), d.out('dumpsys window | grep mCurrentFocus'))
         # windows that nobody may take a picture of
         n = len(f.all); d.open(DEV, cls='id.tinydroid.dev.Main\\$Secret'); wait(lambda: 'key' in f.kinds(n), 12); d.ok('a secret window is black', wait(lambda: (lambda at: at and {at(360, 640), at(100, 1200), at(700, 400)} == {16})(f.shows()[2])), (f.kinds(n), f.over)); f.key(4); d.ok('it is not secret any more', wait(lambda: (lambda at: at and at(360, 640) > 40)(f.shows()[2])), f.kinds(n))
         # it is turned
@@ -778,7 +813,7 @@ def decoder():
     """core/examples/avc.rs, which makes pictures of a stream"""
     if not getattr(decoder, 'at', None): subprocess.run(['cargo', 'build', '--profile', 'quick', '-q', '-p', 'tinydroid-core', '--example', 'avc'], cwd=HERE, check=True, capture_output=True); decoder.at = f'{HERE}/target/quick/examples/avc'
     return decoder.at
-PARTS = (quiet, hands, scripts, instrument, beside, shell, aside, installer, pictures, looks, film, record, network, streams, tools)
+PARTS = (quiet, hands, scripts, instrument, beside, shell, aside, installer, pictures, looks, film, record, network, wifi, streams, tools)
 def helper():
     """tests/beside, as people get it"""
     o, src = f'{HERE}/target/beside.apk', f'{HERE}/tests/beside'

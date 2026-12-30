@@ -1,5 +1,5 @@
 #!/bin/bash
-# all.sh [which ...]: the tests, one after the other, because a computer has one device: a line for each, and what went wrong. Without names all of them.
+# all.sh [which ...]: the tests, one after the other: a line for each, and what went wrong. Without names all of them.
 #   one suite adb split link stats away keys tv window  look at the clock, so they run first and nothing else runs with them
 #   plain                                         suite with a program as in a package, which has no options for tests
 #   suite2 suite3 kill damaged kept kept-damaged patch (translated Java from files) services fuzz gc              suite2: with several hands, which come and go as often as they can; suite3: many collections, and a look at every reference, and classes in other places (near.rs); both: pages of the Java heap are packed with a dictionary from the start (pack/heap.rs); fuzz: random programs; gc: a few, with a collection after every object

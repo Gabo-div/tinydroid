@@ -1,5 +1,5 @@
 #!/bin/bash
-# roam.sh <package.apk, or a folder of that name with its parts> [rounds] [actions] [first number]: somebody who does not know the app does anything with it (host/src/roam.rs; it has to be under development, android:debuggable),
+# roam.sh <package.apk, or a folder of that name with its parts> [rounds] [actions] [first number]: somebody who does not know the app does anything with it (host/src/roam.rs),
 # each round with another number, on one device that is kept. Prints what went wrong and with which number; O=<folder> has the logs. ARGS=more options, FIRST=ms until the first action,
 # NET= without a network, for apps that make an account with one tap; TINYDROID_STRICT_HEAP=1 looks at every block of the program's heap, LINES_=how much of each error, MUTE=1: types nothing (for apps that ask for an account)
 cd "$(dirname "$0")/.."; M=${BIN:-target/${P:-quick}/tinydroid}; A=$(realpath "$1"); R=${2:-4}; N=${3:-150}; S=${4:-1}; p=$(basename "$A" .apk); D=${O:-target/roam}/$p; mkdir -p "$D"

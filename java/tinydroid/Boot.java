@@ -68,6 +68,7 @@ public final class Boot {
         // as RuntimeInit does: the libraries behave for an app as in the version of Android that it was made for
         dalvik.system.VMRuntime.getRuntime().setTargetSdkVersion(Pm.get().app.applicationInfo.targetSdkVersion);
         Am.get();
+        if (chosen("global", "wifi_on") != null) Radio.follow();
         Wm.get().bars();
         attach(0);
         Sync.begin();

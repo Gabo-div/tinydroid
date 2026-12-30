@@ -47,7 +47,7 @@ impl Config {
     }
 }
 pub struct Machine { pub vm: Box<Vm>, /* when the finger moved last, or 0 */ went: i64, /* a finger that began on the status bar */ pull: bool, keep: Keeper, _only: Only }
-/// A process has one device, never a second one beside it. That a computer has one such process is up to whoever runs it (host/src/one.rs, web/www/device.js).
+/// A process has one device, never a second one beside it. How many such processes a computer may have is up to whoever runs it (host/src/one.rs, web/www/device.js).
 struct Only;
 static THERE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 impl Only { fn new() -> Result<Only, String> { if THERE.swap(true, std::sync::atomic::Ordering::Relaxed) { Err("this process has a device already".into()) } else { Ok(Only) } } }

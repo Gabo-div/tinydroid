@@ -81,7 +81,7 @@ pub fn give(p: H) {
 }
 /// And the other one can begin. Only the thread of the device can say so; where it cannot any more, the end of this process does the same. (As often as it has got it: `look`)
 pub fn let_go() { unsafe { let (there, f) = (locked(), FILE.swap(0, Ordering::Relaxed)); if there && f != 0 { CloseHandle(f); } while ReleaseMutex(HELD.load(Ordering::Relaxed)) != 0 {} } }
-pub fn claim() -> Claim {
+pub fn claim(_: &str) -> Claim {
     unsafe {
         let (h, new) = open();
         // 5: there is one that somebody has made whom this start may not even look at
@@ -171,7 +171,7 @@ pub fn meet(mut have: bool, files: &[String]) -> Option<i32> {
     // it was told to go, and has time until then; or it is to stay, although it is of another version
     let (mut until, mut stays) = (None, false);
     loop {
-        have = have || matches!(claim(), Claim::New | Claim::Heir);
+        have = have || matches!(claim(""), Claim::New | Claim::Heir);
         let (there, late) = (unsafe { find() }, t.elapsed().as_secs());
         match there {
             None if have => return None,

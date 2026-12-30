@@ -1,7 +1,8 @@
 #!/bin/bash
-# one.sh [linux] [web] [wine]: a computer has one device (host/src/one.rs). A second start ends with code 3, whatever its folder, its name and its arguments are, and whichever namespaces or
-# container it is in; nobody slips in while the device goes over to another app; one that was killed makes room at once; and what scripts start waits for its turn. web: two tabs of the version
-# for browsers, with the browser that is on this computer. wine: the same with the Windows program, if there is one (EXE; docs/building.md) and its image (tools/dev/winimage.sh).
+# one.sh [linux] [web] [wine]: a folder has one device (host/src/one.rs). A second start with it ends with code 3, whatever its name and its arguments are, and whichever namespaces or
+# container it is in, and with another folder it runs beside the first one; nobody slips in while the device goes over to another app; one that was killed makes room at once; and what scripts
+# start with the same folder waits for its turn. web: two tabs of the version for browsers, with the browser that is on this computer. wine: the Windows program, of which a computer has one
+# whatever its folder is, if there is one (EXE; docs/building.md) and its image (tools/dev/winimage.sh).
 # From outside: BIN or P, SYS, O (logs)
 cd "$(dirname "$0")/.."; [ -n "$P" ] && BIN=${BIN:-$PWD/target/$P/tinydroid}; . tools/dev/env.sh; B=$(realpath "$BIN"); SYS=$(realpath "$SYS"); T=$(mktemp -d); O=$(realpath -m "${O:-target/one}"); N=0; F=0
 trap 'pkill -9 -f "$T/"; rm -rf "$T"' EXIT; mkdir -p "$O"; rm -f "$O"/*.log
@@ -20,66 +21,53 @@ t_linux() {
   up() { till ${2:-10} "grep -qs localhost $O/$1.log"; }
   # which folder, which program, which arguments
   again() { local n=$1 d=$2 b=$3; shift 3; timeout 20 "$b" --sys $SYS --data $T/$d --no-adb --serve 0 "$@" > $O/$n.log 2>&1; echo $? > $T/$n.code; }
-  dev a; local a=$! r n s= l=(); ok "a device starts" "up a" $O/a.log
-  cp "$B" "$T/something else"
-  again same a "$B" & l+=($!); again folder b "$B" & l+=($!); again copy c "$T/something else" & l+=($!); again after d "$B" --age 5 --fds 3,4 --adb-fds 5 & l+=($!); TINYDROID_DATA=$T/a again names e "$B" & l+=($!); wait ${l[@]}
-  for n in same folder copy after names; do ok "a second start: $n" "[ \$(cat $T/$n.code) = 3 ]" $O/$n.log; done
-  ok "and it touches nothing" "[ -z \"\$(ls -d $T/[bcde] 2> /dev/null)\" ]"
+  dev a; local a=$! b r n s= l=(); ok "a device starts" "up a" $O/a.log
+  cp "$B" "$T/something else"; ln -s a $T/link
+  again same a "$B" & l+=($!); again named link/../link "$B" & l+=($!); again copy a "$T/something else" & l+=($!); again after a "$B" --age 5 --fds 3,4 --adb-fds 5 & l+=($!); wait ${l[@]}
+  for n in same named copy after; do ok "a second start with its folder: $n" "[ \$(cat $T/$n.code) = 3 ] && grep -q 'already runs with the folder .*It is process $a' $O/$n.log" $O/$n.log; done
+  dev b; b=$!; ok "with another folder one runs beside it" "up b && sleep 1 && kill -0 $a && kill -0 $b" $O/b.log
   "$B" --program < /dev/null > $O/program.log 2>&1; ok "nobody else starts a program of an app" "[ $? = 3 ]" $O/program.log
-  ok "the first one goes on" "kill -0 $a"
-  kill -9 $a; dev b; r=$!; ok "one that was killed makes room at once" "up b 3 && kill -0 $r" $O/b.log; wait $a 2> /dev/null; kill -9 $r; wait $r 2> /dev/null
-  # somebody has the locks and passes on the open file, marked as if those whom he starts had opened it; and then he leaves the one that cannot be passed on to them
-  ok "passing it on does not help" "timeout 60 python3 - '$B' '$SYS' '$T' > $O/wrapper.log 2>&1" $O/wrapper.log <<'END'
+  kill -9 $a; wait $a 2> /dev/null; dev a; a=$!; ok "one that was killed makes room at once" "up a 3 && kill -0 $a && kill -0 $b" $O/a.log; kill -9 $a $b; wait $a $b 2> /dev/null
+  # who has the folder open and passes that on, marked as if those whom he starts had opened it, has not made a device of them
+  ok "one folder has one device" "timeout 60 python3 - '$B' '$SYS' '$T' > $O/wrapper.log 2>&1" $O/wrapper.log <<'END'
 import atexit, fcntl, os, subprocess, sys, time
 b, image, t = sys.argv[1:]; every = []; atexit.register(lambda: [p.kill() for p in every])
-def start(n, args=None, **k): p = subprocess.Popen([b, *(args or ['--sys', image, '--data', f'{t}/{n}', '--no-adb', '--serve', '0'])], stdin=subprocess.DEVNULL, **k); every.append(p); return p
-s = os.open('/dev/full', os.O_RDWR); fcntl.flock(s, fcntl.LOCK_EX | fcntl.LOCK_NB); fcntl.lockf(s, fcntl.LOCK_EX | fcntl.LOCK_NB)
-has = dict(pass_fds=[s]); marked = dict(preexec_fn=lambda: fcntl.fcntl(s, fcntl.F_SETOWN, os.getpid()), **has)
-l = [start(f'w{i}', **has) for i in range(3)] + [start('w3', **marked), start('w', args=['--program'], **has)]
-assert [p.wait(20) for p in l] == [3] * 5, 'it was enough to have it'
-fcntl.lockf(s, fcntl.LOCK_UN); one = start('w5', **marked); time.sleep(1.5); assert one.poll() is None, 'the one that has both is the device'
-two = start('w6', **marked); assert two.wait(9) == 3, 'two of them'
-time.sleep(.5); assert one.poll() is None, 'none of them'; one.kill(); one.wait(); os.close(s)
+def start(n, **k): p = subprocess.Popen([b, '--sys', image, '--data', f'{t}/{n}', '--no-adb', '--serve', '0'], stdin=subprocess.DEVNULL, **k); every.append(p); return p
+os.mkdir(f'{t}/w'); s = os.open(f'{t}/w', os.O_RDONLY); marked = dict(preexec_fn=lambda: fcntl.fcntl(s, fcntl.F_SETOWN, os.getpid()), pass_fds=[s])
+one = start('w', **marked); time.sleep(1.5); assert one.poll() is None, 'the first one is the device'
+l = [start('w', **marked), start('w', pass_fds=[s]), start('w')]; assert [p.wait(9) for p in l] == [3] * 3, 'two of them'
+assert one.poll() is None, 'none of them'; one.kill(); one.wait(); os.close(s)
 # many at the same moment
 for i in range(3):
-    l = [start(f'm{i}{k}') for k in range(6)]; time.sleep(2.2); r = [p.poll() for p in l]; [p.kill() for p in l]; [p.wait() for p in l]
+    l = [start('m') for k in range(6)]; time.sleep(2.2); r = [p.poll() for p in l]; [p.kill() for p in l]; [p.wait() for p in l]
     assert sorted(r, key=str) == [3] * 5 + [None], f'at the same moment: {r}'
 END
   spaces
-  # from the home screen to an app and back, while others try. (Where the app opens too late for this script a round is lost, so there are some more)
+  # from the home screen to an app and back, while others try to get its folder. (Where the app opens too late for this script a round is lost, so there are some more)
   mkdir -p $T/f/data/app; cp $H $T/f/data/app/; for n in $(seq 28); do s+="app id.tinydroid.hello; until hello 2000; key 3; until home 2000; "; done
   touch $T/try; timeout 100 "$B" --sys $SYS --data $T/f --no-adb --log 5 --script "until home 9000; ${s}say over; wait 4000" > $O/changes.log 2>&1 & a=$!
-  till 5 "grep -q Drawn $O/changes.log"; others 4 timeout 5 "$B" --sys $SYS --data $T/g --no-adb --serve 0
+  till 5 "grep -q Drawn $O/changes.log"; others 4 timeout 5 "$B" --sys $SYS --data $T/f --no-adb --serve 0
   till 90 "grep -q '^== over' $O/changes.log || ! kill -0 $a"; rm $T/try; wait $a; r=$?; wait; n=$(grep -cE '^ *[0-9.]+ (Home|Open)' $O/changes.log)
   ok "fifty changes of the app ($n)" "[ $r = 0 ] && [ $n -ge 50 ]" $O/changes.log
   ok "and nobody got in between" "only3 20"
   # what scripts start
-  for n in 1 2 3; do timeout 30 "$B" --sys $SYS --data $T/s$n --no-adb --log 5 --script "say in; wait 700; say out" >> $O/turns.log 2>&1 & done; wait
-  ok "scripts take turns" "[ \"\$(sed -n 's/^== //p' $O/turns.log | paste -sd' ')\" = 'in out in out in out' ]" $O/turns.log
+  for n in 1 2 3; do timeout 30 "$B" --sys $SYS --data $T/s --no-adb --log 5 --script "say in; wait 700; say out" >> $O/turns.log 2>&1 & done; wait
+  ok "scripts with the same folder take turns" "[ \"\$(sed -n 's/^== //p' $O/turns.log | paste -sd' ')\" = 'in out in out in out' ]" $O/turns.log
 }
 
 # in namespaces and containers, which have networks, users, processes and mounts of their own
 spaces() {
-  local n r a=(--sys $SYS --no-adb --serve 0); try() { "$@" > $O/$n.log 2>&1; r=$?; }
+  local n r p a=(--sys $SYS --no-adb --serve 0); try() { "$@" > $O/$n.log 2>&1; r=$?; }
   if unshare -Urnm true 2> /dev/null; then
-    # one in there is the device like any other; and it ends when it cannot see any more whether it is the only one
-    timeout 40 unshare -Urnm sh -c '"$@" & p=$!; sleep 4; mount --bind /dev/zero /dev/full; wait $p' - "$B" "${a[@]}" --data $T/n1 > $O/n1.log 2>&1 & local p=$!
-    ok "a device in a namespace" "up n1" $O/n1.log; n=n2; try timeout 20 "$B" "${a[@]}" --data $T/n2; ok "it keeps away one outside" "[ $r = 3 ]" $O/n2.log
-    wait $p; r=$?; ok "and ends when it cannot be sure any more" "[ $r = 3 ] && grep -q 'the only one on this computer' $O/n1.log" $O/n1.log
-    n=n3; try timeout 20 unshare -Urm sh -c 'mount --bind /dev/zero /dev/full; exec "$@"' - "$B" "${a[@]}" --data $T/n3; ok "none starts with something else in that place" "[ $r = 3 ] && grep -q 'the only one on this computer' $O/n3.log" $O/n3.log
-    n=n4; try timeout 20 unshare -Urm sh -c 'mount -t tmpfs none /dev; : > /dev/full; exec "$@"' - "$B" "${a[@]}" --data $T/n4; ok "nor with a file there" "[ $r = 3 ] && grep -q 'the only one on this computer' $O/n4.log" $O/n4.log
-    # the list of mounts of another process in place of its own, and a node that says this process has been the device before
-    n=n8; try timeout 20 unshare -Urm sh -c 'mount --bind /proc/$PPID/mountinfo /proc/$$/mountinfo; exec python3 -c "import fcntl, os, sys; s = os.open(\"/dev/full\", os.O_RDWR); fcntl.fcntl(s, fcntl.F_SETOWN, os.getpid()); os.set_inheritable(s, True); os.execv(sys.argv[1], sys.argv[1:])" "$@"' - "$B" "${a[@]}" --data $T/n8
-    ok "nor for somebody who pretends to be the next app" "[ $r = 3 ] && grep -q 'the only one on this computer' $O/n8.log" $O/n8.log
-    dev n5; p=$!; up n5; n=n6; try timeout 20 unshare -Urn "$B" "${a[@]}" --data $T/n6; ok "one outside keeps away one with a network of its own" "[ $r = 3 ]" $O/n6.log
-    n=n7; try timeout 20 unshare -Urnmpf --mount-proc "$B" "${a[@]}" --data $T/n7; ok "and one that shares nothing" "[ $r = 3 ]" $O/n7.log; kill -9 $p; wait $p 2> /dev/null
+    dev n1; p=$!; up n1; n=n2; try timeout 20 unshare -Urnmpf --mount-proc "$B" "${a[@]}" --data $T/n1; ok "one outside keeps its folder from one that shares nothing else" "[ $r = 3 ]" $O/n2.log; kill -9 $p; wait $p 2> /dev/null
+    timeout 40 unshare -Urnm "$B" "${a[@]}" --data $T/n3 > $O/n3.log 2>&1 & p=$!; ok "a device in a namespace" "up n3" $O/n3.log; n=n4; try timeout 20 "$B" "${a[@]}" --data $T/n3; ok "and it keeps its folder from one outside" "[ $r = 3 ]" $O/n4.log; kill -9 $p $(pgrep -f -- "--data $T/n3"); wait $p 2> /dev/null
   else echo "no namespaces for users here: not tried"; fi
   if timeout 10 docker info > /dev/null 2>&1; then
     # (an image with nothing in it, and what the program needs from this computer)
-    tar c -T /dev/null | docker import - tinydroid-one > /dev/null; box() { timeout 40 docker run --rm --init -v /usr:/usr:ro -v /lib:/lib:ro -v /lib64:/lib64:ro -v "$B:/tinydroid:ro" -v "$SYS:/image:ro" "$@"; }
-    n=c1; try box tinydroid-one /tinydroid --sys /image --data /d --no-adb --serve 0; ok "in a container without the node of the computer none starts" "[ $r = 3 ] && grep -q 'docker run -v /dev/full:/dev/full' $O/c1.log" $O/c1.log
-    n=c2; try box -v /dev/full:/dev/full tinydroid-one /tinydroid --sys /image --data /d --no-adb --script "wait 500; say in"; ok "with it one does" "[ $r = 0 ] && grep -q '^== in' $O/c2.log" $O/c2.log
-    dev c3; p=$!; up c3; n=c4; try box -v /dev/full:/dev/full tinydroid-one /tinydroid --sys /image --data /d --no-adb --serve 0; ok "but not beside one outside" "[ $r = 3 ]" $O/c4.log; kill -9 $p; wait $p 2> /dev/null
+    tar c -T /dev/null | docker import - tinydroid-one > /dev/null; box() { timeout 40 docker run --rm --init --user $(id -u):$(id -g) -v /usr:/usr:ro -v /lib:/lib:ro -v /lib64:/lib64:ro -v "$B:/tinydroid:ro" -v "$SYS:/image:ro" "$@"; }
+    mkdir $T/c; dev c2; p=$!; up c2
+    n=c1; try box -v $T/c:/d tinydroid-one /tinydroid --sys /image --data /d --no-adb --script "wait 500; say in"; ok "in a container one starts beside one outside" "[ $r = 0 ] && grep -q '^== in' $O/c1.log" $O/c1.log
+    n=c3; try box -v $T/c2:/d tinydroid-one /tinydroid --sys /image --data /d --no-adb --serve 0; ok "but not with the same folder" "[ $r = 3 ]" $O/c3.log; kill -9 $p; wait $p 2> /dev/null
     docker rmi tinydroid-one > /dev/null
   else echo "no Docker here: not tried"; fi
 }

@@ -123,6 +123,7 @@ The dynamic linker and libc of AOSP run unchanged on about 100 system calls of o
 - Such a program may split in two at any time, as shells do for every pipe. Both then live in the same process and take turns at the same addresses: what can be written to in the memory of the one that is not there lies aside, and whoever waits, or computes for long, makes room. A child that becomes another program gets a process of its own, so most of them are short. If the program itself ends first, its children go on until they end. All of this is for programs with one thread; `fork` in one with several is the one from above.
 - A program has the open files of whoever started it, under the same numbers, and its terminal, if there is one. Input is fetched from outside only when it reads, so what it leaves is still there for others. The terminal (`pty.rs`) is in the process that opened it; programs in it hand on keys, settings, the size of the window and Ctrl-C.
 - A socket that is bound to an address is heard by everyone on the device who sends there, without the network of the computer (`near` in `host/src/net.rs`). Games that are their own server depend on this.
+- The Wi-Fi of the device is a setting (`global/wifi_on`), and whatever changes it is the switch: the page Settings, `svc wifi`, the airplane mode, `settings put`. `Radio.follow` tells the host, where `Net::turn` (`host/src/net.rs`) breaks what is open and refuses what is new, and then the app. The engine for web pages hears it from the page (`WebPage.online`), for frames of other sites in it, too. What keeps its network: frames inside of those, and a program that an app has started before.
 
 ### Memory of native code
 
@@ -375,16 +376,15 @@ What a script lets go on beside itself (`&`) is a job with a number of its own (
 
 The server of scrcpy is a program for Android that such tools copy to the device. Nobody looks into that file: `core/src/adb/scrcpy.rs` speaks its protocol. The film for it and for `screenrecord` (`Film` in `core/src/fw/view.rs`) goes through an H.264 encoder that is made for screens (`core/src/h264/enc.rs`). While nothing changes on the screen it has nothing to do.
 
-It is the shell of a phone that somebody has bought: no root, and `run-as` only for debuggable apps.
+It is the shell of a phone that somebody has bought, without root. `run-as` is there for every app that is installed, not only for debuggable ones.
 
 ## What is fixed in the source
 
 Tinydroid is for one person at a window and for developing apps. Some limits belong to that. They are part of the code, and no option, file, variable or build profile changes them:
 
-- One device per computer (`host/src/one.rs`). A second start brings the first one to the front or ends with a message, whichever user, folder or copy of the program it comes from.
-- What a program does to an app (taps, keys, text, a random monkey, reading its views) works only while the app in front is debuggable or belongs to Tinydroid (`core/src/robot.rs`). This holds for adb and for scripts in the same way.
+- One device for each folder with data (`host/src/one.rs`). A second start with the same one ends with a message, whichever user or copy of the program it comes from. The claim is a lock on the folder itself, so it holds across containers, and it goes over to the process of the next app. On Windows it is one device per computer.
 - Keys that stand for fingers (`core/src/keymap.rs`) do so for the keyboard of whoever sits at the window. One press is one finger, and nothing there repeats or waits. What a program sends does not come through there.
-- No root, and no data of other apps through adb, unless they are debuggable.
+- No root.
 - The device says what it is. It does not take the name of another phone, it does not claim that a store installed an app, and it reports no check as passed that was not made.
 
 [CONTRIBUTING.md](../CONTRIBUTING.md) says why changes to these are not accepted.

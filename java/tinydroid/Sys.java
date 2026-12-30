@@ -67,7 +67,7 @@ public final class Sys {
     static native void setPackage(String name, String version, String apk);
     /** Nobody has caught this, and the app ends with it. The statistics may say what kind of exception it was and where, never its message: core/src/fall.rs */
     static native void thrown(Throwable e);
-    /** May a program (a test, a shell) use the app in front? Null, or a line that says why not: core/src/robot.rs */
+    /** Can a program (a test, a shell) use the app in front? Null, or a line that says why not: core/src/robot.rs */
     static native String robot();
     /** Media.stirred is to be called a moment after something has changed in the shared storage. */
     static native void eager(boolean on);

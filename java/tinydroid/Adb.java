@@ -39,9 +39,20 @@ final class Adb {
             case "monkey": return monkey(a);
             case "dumpsys": return dump(a);
             case "svc":
+                if (a.length == 3 && (a[1].equals("wifi") || a[1].equals("data")) && (a[2].equals("enable") || a[2].equals("disable"))) {
+                    boolean on = a[2].equals("enable");
+                    // (there is no mobile network: what was chosen is written down, and that is all)
+                    if (a[1].equals("wifi")) Radio.wifi(on); else Settings.get().put("global", "mobile_data", on ? "1" : "0");
+                    return 0;
+                }
                 // it never sleeps, whatever is chosen
                 if (a.length == 4 && a[1].equals("power") && a[2].equals("stayon") && (a[3].equals("true") || a[3].equals("false"))) { Settings.get().put("global", "stay_on_while_plugged_in", a[3].equals("true") ? "7" : "0"); return 0; }
-                return a.length > 1 && (a[1].equals("wifi") || a[1].equals("data") || a[1].equals("power")) ? fail("svc: " + a[1] + " is up to the computer that Tinydroid runs on") : fail("Available commands:\n    power\n    data\n    wifi");
+                return a.length > 1 && (a[1].equals("wifi") || a[1].equals("data")) ? fail("usage: svc " + a[1] + " [enable|disable]") : a.length > 1 && a[1].equals("power") ? fail("svc: power is up to the computer that Tinydroid runs on") : fail("Available commands:\n    power\n    data\n    wifi");
+            case "connectivity":
+                if (a.length == 2 && a[1].equals("airplane-mode")) { o.append(Radio.flying() ? "enabled\n" : "disabled\n"); return 0; }
+                if (a.length == 3 && a[1].equals("airplane-mode") && (a[2].equals("enable") || a[2].equals("disable"))) { Settings.get().put("global", "airplane_mode_on", a[2].equals("enable") ? "1" : "0"); return 0; }
+                o.append("Connectivity service commands:\n  help\n    Print this help text.\n  airplane-mode [enable|disable]\n    Turn airplane mode on or off.\n  airplane-mode\n    Get airplane mode.\n");
+                return a.length > 1 && a[1].equals("help") ? 0 : 255;
             case "ime": o.append("tinydroid/.Ime\n"); return 0;
             case "appops": return ops(a);
             case "uimode": return night(a);
@@ -63,7 +74,7 @@ final class Adb {
         o.append("Night mode: ").append(Boot.dark() ? "yes" : "no").append('\n');
         return 0;
     }
-    /** The text that was copied last. Whoever may not read the app in front may not read this either: it may come from there. */
+    /** The text that was copied last */
     private int clipboard(String[] a) throws RemoteException {
         String no = Sys.robot(), c = a.length > 2 && a[2].equals("text") ? a[1] : "";
         if (no != null) return fail("clipboard: " + no);

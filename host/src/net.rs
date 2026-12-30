@@ -25,11 +25,21 @@ type Answers = std::sync::Arc<std::sync::Mutex<HashMap<String, Option<Vec<Vec<u8
 /// With a proxy, names stay names: each one gets an address of its own from
 /// 198.18.0.0/15, and the proxy is asked for the name behind it.
 #[derive(Default)]
-pub struct Net { /* something has come from within the device */ pub rang: bool, pub on: bool, pub proxy: Option<(String, u16)>, s: Vec<Option<S>>, names: Vec<String>, dns: Answers, /* the name server on this computer */ asks: Option<[u8; 4]>, /* the last traffic */ at: Option<std::time::Instant>, /* bytes and packets that came, bytes and packets that went */ pub count: [u64; 4] }
+pub struct Net { /* something has come from within the device */ pub rang: bool, /* with --net, as long as the Wi-Fi is on */ pub on: bool, can: bool, pub proxy: Option<(String, u16)>, s: Vec<Option<S>>, names: Vec<String>, dns: Answers, /* the name server on this computer */ asks: Option<[u8; 4]>, /* the last traffic */ at: Option<std::time::Instant>, /* bytes and packets that came, bytes and packets that went */ pub count: [u64; 4] }
 impl Net {
     pub fn new(on: bool, proxy: Option<String>) -> Net {
         let proxy = proxy.and_then(|p| { let p = p.trim_start_matches("http://").trim_end_matches('/'); let (h, n) = p.rsplit_once(':')?; Some((h.rsplit('@').next()?.to_string(), n.parse().ok()?)) });
-        Net { on, proxy, ..Default::default() }
+        Net { on, can: on, proxy, ..Default::default() }
+    }
+    /// The switch of the Wi-Fi. When it is turned off, connections break as on a phone, and datagrams that come meanwhile are lost. Is there a network now?
+    pub fn turn(&mut self, on: bool) -> bool {
+        self.on = on && self.can;
+        for s in self.s.iter_mut().flatten() {
+            if s.udp { while sock::recv(s.fd, &mut [0], false).is_ok() {} }
+            else if !self.on && s.st != St::New { s.st = St::Dead(103); sock::shut(s.fd, 2); }
+        }
+        self.rang = true;
+        self.on
     }
     pub fn resolve(&mut self, h: &str) -> Result<Vec<Vec<u8>>, i32> {
         if h == "localhost" { return Ok(vec![SELF.into()]); }
@@ -116,7 +126,7 @@ impl Net {
         let udp = s.udp;
         let at = match to { Some((ip, p)) if s.udp => Some((v4(ip).ok_or(101)?, p)), None if s.udp && s.st == St::Open => Some(s.to), _ => None };
         if at.is_some_and(|a| here(a.0)) { return Ok(b.len()); }
-        if !on { return Err(101); }
+        if !on { return Err(match s.st { St::Dead(e) => e, _ => 101 }); }
         self.busy();
         // others in the device can answer to it, too
         if udp { self.known(h)?; }
@@ -126,9 +136,10 @@ impl Net {
         match s.st { St::Open => sock::send(s.fd, b), St::Dead(e) => Err(e), St::New => Err(107), _ => Err(EAGAIN) }
     }
     pub fn recv(&mut self, h: i32, b: &mut [u8], peek: bool) -> Result<(usize, Option<(Vec<u8>, u16)>), i32> {
-        let asks = self.asks;
+        let (on, asks) = (self.on, self.asks);
         let s = self.s(h)?;
         if let Some((from, d)) = if peek { s.mail.front().cloned() } else { s.mail.pop_front() } { let n = d.len().min(b.len()); b[..n].copy_from_slice(&d[..n]); return Ok((n, Some((seen(from.0), from.1)))); }
+        if s.udp && !on { return Err(EAGAIN); }
         s.go();
         if !s.udp { match s.st { St::Open => {} St::Dead(e) => return Err(e), St::New => return Err(107), _ => return Err(EAGAIN) } }
         let (n, a) = sock::recv(s.fd, b, peek)?;
@@ -138,13 +149,14 @@ impl Net {
         Ok((n, from))
     }
     pub fn poll(&mut self, h: i32) -> u16 {
+        let on = self.on;
         let s = match self.s(h) { Ok(s) => s, Err(_) => return 0x20 };
         s.go();
         match s.st { St::Dead(_) => return 0x1d, St::New if !s.udp => return 0x14, St::Connecting | St::Asking(_) => return 0, _ => {} }
-        sock::ready(s.fd) | !s.mail.is_empty() as u16
+        (if s.udp && !on { 4 } else { sock::ready(s.fd) }) | !s.mail.is_empty() as u16
     }
     pub fn error(&mut self, h: i32) -> i32 { match self.s(h) { Ok(S { st: St::Dead(e), .. }) => *e, Ok(_) => 0, Err(e) => e } }
-    pub fn avail(&mut self, h: i32) -> usize { match self.s(h) { Ok(s) => { if let Some(m) = s.mail.front() { return m.1.len(); } s.go(); if s.udp || s.st == St::Open { sock::avail(s.fd) } else { 0 } } Err(_) => 0 } }
+    pub fn avail(&mut self, h: i32) -> usize { let on = self.on; match self.s(h) { Ok(s) => { if let Some(m) = s.mail.front() { return m.1.len(); } s.go(); let hears = if s.udp { on } else { s.st == St::Open }; if hears { sock::avail(s.fd) } else { 0 } } Err(_) => 0 } }
     pub fn udp(&mut self, h: i32) -> bool { self.s(h).map_or(false, |s| s.udp) }
     pub fn name(&mut self, h: i32, peer: bool) -> Option<(Vec<u8>, u16)> {
         let s = self.s(h).ok()?;
@@ -235,5 +247,38 @@ mod tests {
         // offline there is none
         assert_eq!(Net::new(false, None).servers(), "");
         for a in Net::new(true, None).servers().split(',').filter(|a| !a.is_empty()) { assert!(!a.starts_with("127.") && a.parse::<std::net::Ipv4Addr>().is_ok(), "{a}"); }
+    }
+    /// Again and again for two seconds, as green threads do it, until something comes of it
+    fn soon<T>(n: &mut Net, f: impl Fn(&mut Net) -> Result<T, i32>) -> Result<T, i32> { for _ in 0..2000 { match f(n) { Err(EAGAIN | EINPROGRESS) => std::thread::sleep(std::time::Duration::from_millis(1)), r => return r } } Err(EAGAIN) }
+    #[test]
+    fn wifi() {
+        let (t, u) = (std::net::TcpListener::bind("127.0.0.1:0").unwrap(), std::net::UdpSocket::bind("127.0.0.1:0").unwrap());
+        let (web, talk) = (t.local_addr().unwrap().port(), u.local_addr().unwrap().port());
+        let hears = |n: &mut Net, h: i32| { let mut b = [0; 9]; let k = n.recv(h, &mut b, false)?.0; Ok(b[..k].to_vec()) };
+        let mut n = Net::new(true, None);
+        let (c, d, near) = (n.socket(1).unwrap(), n.socket(2).unwrap(), n.socket(2).unwrap());
+        assert_eq!(soon(&mut n, |n| n.connect(c, &COMPUTER, web)), Ok(()));
+        n.bind(near, &SELF, 5000).unwrap();
+        n.send(d, b"ask", Some((&COMPUTER, talk))).unwrap();
+        let from = u.recv_from(&mut [0; 9]).unwrap().1;
+        // what is on its way when it is turned off does not arrive, neither then nor later
+        u.send_to(b"late", from).unwrap();
+        assert!(!n.turn(false) && n.rang);
+        u.send_to(b"later", from).unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(50));
+        assert_eq!((hears(&mut n, d), n.poll(d) & 1, n.avail(d)), (Err(EAGAIN), 0, 0));
+        // a connection breaks and there is no other one, but whoever is in the device can be reached
+        assert_eq!((hears(&mut n, c), n.send(c, b"x", None), n.error(c), n.poll(c) & 1), (Err(103), Err(103), 103, 1));
+        let e = n.socket(1).unwrap();
+        assert_eq!((n.connect(e, &COMPUTER, web), n.send(d, b"x", Some((&COMPUTER, talk))), n.resolve("example.org"), n.servers()), (Err(101), Err(101), Err(2), String::new()));
+        assert_eq!((n.resolve("localhost"), n.send(d, b"near", Some((&SELF, 5000)))), (Ok(vec![SELF.to_vec()]), Ok(4)));
+        assert_eq!(hears(&mut n, near), Ok(b"near".to_vec()));
+        // on again: a new connection, and only new datagrams
+        assert!(n.turn(true));
+        assert_eq!((soon(&mut n, |n| n.connect(e, &COMPUTER, web)), hears(&mut n, c), hears(&mut n, d)), (Ok(()), Err(103), Err(EAGAIN)));
+        u.send_to(b"new", from).unwrap();
+        assert_eq!(soon(&mut n, |n| hears(n, d)), Ok(b"new".to_vec()));
+        // without --net there is nothing to turn on
+        assert!(!Net::new(false, None).turn(true));
     }
 }

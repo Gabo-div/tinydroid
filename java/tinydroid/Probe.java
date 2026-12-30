@@ -124,7 +124,7 @@ final class Probe extends IInstrumentationWatcher.Stub {
         try { Pm.get().read(file); if (!name.getPackageName().equals(on.packageName)) Pm.get().read(Apps.find(name.getPackageName()).file); } catch (Exception e) { throw new RuntimeException(e); }
     }
 
-    /** Tests, and the shell, are programs: they use an app only if it is under development. */
+    /** Tests, and the shell, are programs: they use an app as soon as there is one. */
     static void robot() { String no = Sys.robot(); if (no != null) throw new SecurityException(no); }
 
     /** What a test can do that an app cannot: the hands of UiAutomation. */

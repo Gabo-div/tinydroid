@@ -376,6 +376,8 @@ def beside(d):
         for p, q in ((DEV, REL), (REL, REL), (REL, DEV)): s = ask(f'instead {p} {q}', P); d.front(q); time.sleep(1); d.eq(f'{how}: it stops {p} and opens {q} at once', (s, d.front(q) and True, there()), ('opens', True, q)); d.open(q)
     d.open(DEV); d.says('in the background nobody waits for it', 0, r'\A\Z', 'shell', f'{start("-e port 7009")} >/dev/null 2>&1 &'); d.eq('it is there', d.until(lambda: there() == DEV), True)
     d.eq('it sees what is installed, as its manifest says', ask(f'sees {REL}', P), 'true true'); d.out(f'am start -n {DEV}/id.tinydroid.dev.Main --es do sees --es pkg {REL}'); d.hears('and the app does not see it for that', '^sees false false$'); goes_on('in the background')
+    # whoever has called the one before thinks that it is still the same, also before he has called the new one
+    beside = lambda p: (d.front(p) and True, there()); d.sh(app(REL)); d.eq('beside the other app', beside(REL), (True, REL)); n = d.out(f'pidof {H}'); d.out(f'{start("-e port 7009")} >/dev/null 2>&1 &'); d.eq('a new one', d.until(lambda: d.out(f'pidof {H}') not in ('', n)), True); d.sh(app(DEV)); d.eq('it goes on like the one before', beside(DEV), (True, DEV))
     with d.reads('port', 'shell', start('-e port 7009')) as h: d.eq('a new one takes its place', d.until(lambda: there() == DEV), True); goes_on('somebody waits'); d.ok('and still waits', h[0].poll() is None, h[1]()); d.out(f'am force-stop {H}'); d.ok('until it ends', ends(h), h[1]())
     # it is to begin while one app makes way for the next: beside that one
     for c, p in ((f'am start -n {REL}/id.tinydroid.dev.Main', REL), (f'am start -S -n {DEV}/id.tinydroid.dev.Main', DEV)):

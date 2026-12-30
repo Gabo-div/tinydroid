@@ -506,10 +506,16 @@ pub fn works(vm: &Vm) -> bool {
     let l = called(vm);
     !l.is_empty() && vm.threads.iter().flatten().any(|t| t.realm != 0 && !t.dead && t.wait == crate::vm::Wait::None && vm.ext.files.serves(t.realm).iter().any(|p| l.contains(p)))
 }
+/// For so long they are on their way (ns).
+const SOON: u64 = 15_000_000_000;
 /// One of them, in the next process
-pub fn awaits(vm: &mut Vm, port: &str) { let t = vm.host.now() + 15_000_000_000; if let (Some(s), Ok(p)) = (&mut vm.ext.adb, port.parse()) { s.called.push((p, t)); } }
-/// A helper is over. Nobody waits for it any more, and nobody has called the next one yet that listens where it did.
-pub fn forget(vm: &mut Vm, realm: u16) { let l = vm.ext.files.serves(realm); if let Some(s) = &mut vm.ext.adb { s.called.retain(|x| !l.contains(&x.0)); } }
+pub fn awaits(vm: &mut Vm, port: &str) { let t = vm.host.now() + SOON; if let (Some(s), Ok(p)) = (&mut vm.ext.adb, port.parse()) { s.called.push((p, t)); } }
+/// A helper is over. Nobody waits for it any more, and nobody has called the next one yet that listens where it did. If that one takes its place at once (`heir`), whoever has called
+/// this one thinks that it is still the same.
+pub fn forget(vm: &mut Vm, realm: u16) {
+    let (l, t, heir) = (vm.ext.files.serves(realm), vm.host.now() + SOON, vm.realms.all[realm as usize].heir);
+    if let Some(s) = &mut vm.ext.adb { s.called.retain_mut(|x| { let its = l.contains(&x.0); if its { x.1 = t; } !its || heir }); }
+}
 /// Those that go on, for `resume`
 pub fn going(vm: &Vm) -> Vec<String> {
     let helpers = !called(vm).is_empty();

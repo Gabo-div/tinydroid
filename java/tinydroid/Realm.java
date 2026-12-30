@@ -64,6 +64,8 @@ final class Realm {
     /** Where this was made, -1: it belongs to the system */
     static native int home(IBinder b);
     static native int pid(int n);
+    /** Another one takes its place at once. Whoever has called it from outside does not hear of that. */
+    private static native void heir(int n);
     /** This loads its classes. */
     private static native void own(int n, ClassLoader l);
     /** It is over: what its native code had goes. False: somebody is still in its code */
@@ -91,7 +93,7 @@ final class Realm {
             int n;
             synchronized (all) {
                 first();
-                while (stop(p.on.packageName, null)) try { all.wait(); } catch (InterruptedException e) { }
+                for (Realm r; (r = tests(p.on.packageName)) != null; ) { heir(r.n); stop(p.on.packageName, null); try { all.wait(); } catch (InterruptedException e) { } }
                 n = enroll(p.on.processName, p);
             }
             run(n, p.on.processName);

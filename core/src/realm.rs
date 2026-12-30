@@ -18,10 +18,10 @@ const OWN: [(&str, &str); 15] = [
     // what its package says about the network: whether it may do without TLS, and which certificates count
     ("Landroid/security/net/config/ApplicationConfig;", "sInstance"), ("Llibcore/net/NetworkSecurityPolicy;", "instance"),
 ];
-/// `pid`: the number of its process, which is that of its main thread; `kept`: what `OWN` holds while others go on; `space`: where the linker has its libraries (a64/jni.rs); `keys` and `vars`: the keys of its threads and its variables (a64/own.rs);
+/// `pid`: the number of its process, which is that of its main thread; `heir`: another one takes its place; `kept`: what `OWN` holds while others go on; `space`: where the linker has its libraries (a64/jni.rs); `keys` and `vars`: the keys of its threads and its variables (a64/own.rs);
 /// `loader`: that of its classes. What is given back when it is over: `refs`, global references of its native code, and `asked`, memory as `proc::left` wants to know it
 #[derive(Default)]
-pub struct Realm { pub pid: u32, pub name: String, pub over: bool, gone: bool, pub space: u64, pub keys: u64, pub vars: u64, kept: [Ref; OWN.len()], loader: Ref, pub refs: HashSet<u64>, pub asked: Vec<(u64, u64, Asked)> }
+pub struct Realm { pub pid: u32, pub name: String, pub over: bool, gone: bool, pub heir: bool, pub space: u64, pub keys: u64, pub vars: u64, kept: [Ref; OWN.len()], loader: Ref, pub refs: HashSet<u64>, pub asked: Vec<(u64, u64, Asked)> }
 /// Memory of a realm: what one of its libraries has asked for; what the linker has put behind one; and the stack of a thread, with what libc knows about that at its end
 #[derive(Clone, Copy, PartialEq)]
 pub enum Asked { Whole, Within, Stack }
@@ -212,6 +212,7 @@ pub fn register(n: &mut Nats) {
     });
     n.n("home", |vm, a| Ok(home(vm, a.r(0)).map_or(-1, |h| h as i32) as u32 as u64));
     n.n("own", |vm, a| { vm.realms.all[a.i(0) as usize].loader = a.r(1); Ok(0) });
+    n.n("heir", |vm, a| { vm.realms.all[a.i(0) as usize].heir = true; Ok(0) });
     n.n("clean", |vm, a| Ok(clean(vm, a.i(0) as u16) as u64));
     n.n("pid", |vm, a| Ok(vm.realms.all.get(a.i(0) as usize).map_or(APP, |r| r.pid) as u64));
 }

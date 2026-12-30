@@ -57,8 +57,11 @@ impl Adb {
     pub fn answer(&mut self, m: &mut Machine) {
         let t = std::time::Instant::now();
         let within = |ms| t.elapsed().as_millis() < ms;
-        while m.vm.exit_code.is_none() && (within(1200) && (exec::asks(&m.vm) || self.c.iter().any(|c| c.1.asks())) || within(400) && self.c.iter().any(|c| c.1.asked())) {
+        // when a helper that is called from outside was at work the last time: it has said everything if it has rested for a while
+        let mut busy = (!exec::called(&m.vm).is_empty()).then_some(t);
+        while m.vm.exit_code.is_none() && (within(1200) && (exec::asks(&m.vm) || self.c.iter().any(|c| c.1.asks())) || within(400) && self.c.iter().any(|c| c.1.asked()) || within(600) && busy.is_some_and(|b| b.elapsed().as_millis() < 50)) {
             let d = m.step(8_000_000).min(self.pump(m));
+            if exec::works(&m.vm) { busy = Some(std::time::Instant::now()); }
             if d > 0 { self.sleep(d.min(10_000_000)); }
         }
     }
@@ -75,14 +78,14 @@ impl Adb {
     }
     /// Descriptors for `resume`, which go through the change to another app. Who cannot go along hears so now: this process
     /// may live on for a while (Windows).
-    pub fn keep(&self, m: &Machine) -> String { let f = |s: Sock| { crate::os::inherit(s); s.to_string() }; std::iter::once(f(raw(&self.l))).chain(self.c.iter().filter_map(|(s, c)| { let x = c.state(); if x.is_none() { sock::shut(raw(s), 2); } x.map(|x| format!("{}:{x}", f(raw(s)))) })).chain(exec::going(&m.vm).into_iter().map(|x| format!("j:{x}"))).collect::<Vec<_>>().join(",") }
+    pub fn keep(&self, m: &Machine) -> String { let f = |s: Sock| { crate::os::inherit(s); s.to_string() }; std::iter::once(f(raw(&self.l))).chain(self.c.iter().filter_map(|(s, c)| { let x = c.state(); if x.is_none() { sock::shut(raw(s), 2); } x.map(|x| format!("{}:{x}", f(raw(s)))) })).chain(exec::called(&m.vm).into_iter().map(|p| format!("p:{p}"))).chain(exec::going(&m.vm).into_iter().map(|x| format!("j:{x}"))).collect::<Vec<_>>().join(",") }
     pub fn resume(k: &str, m: &mut Machine) -> Option<Adb> {
         let mut v = k.split(',');
         let l: TcpListener = unsafe { back(v.next()?)? };
         let _ = l.set_nonblocking(true);
         sock::alone(raw(&l));
         on(m);
-        Some(Adb { l, c: v.filter_map(|x| { let (f, s) = x.split_once(':')?; if f == "j" { exec::resume(&mut m.vm, s); return None; } let f = unsafe { back(f)? }; quick(&f); let mut c = Conn::resume(s)?; c.listen(m); Some((f, c)) }).collect(), buf: vec![] })
+        Some(Adb { l, c: v.filter_map(|x| { let (f, s) = x.split_once(':')?; match f { "j" => { exec::resume(&mut m.vm, s); return None; } "p" => { exec::awaits(&mut m.vm, s); return None; } _ => {} } let f = unsafe { back(f)? }; quick(&f); let mut c = Conn::resume(s)?; c.listen(m); Some((f, c)) }).collect(), buf: vec![] })
     }
 }
 /// False if nothing could be sent.

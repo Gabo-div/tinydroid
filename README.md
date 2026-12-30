@@ -72,6 +72,7 @@ The details are in [an architecture document](docs/architecture.md).
 - a device starts in containers and virtual machines as well;
 - `adb` and scripts can tap, type and read the views in every app;
 - tools such as the device panel of T3 Code [show the screen and use the apps](docs/usage.md#developing-with-adb);
+- [Maestro](https://maestro.dev) runs its flows, also from one app to another;
 - the Wi-Fi of the device can be turned off and on.
 
 The packages under "Get it" are those of the original. For these changes [build](docs/building.md) this branch:

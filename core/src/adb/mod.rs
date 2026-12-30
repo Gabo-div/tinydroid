@@ -32,7 +32,7 @@ pub const SHELL: u32 = 2000;
 pub const HELP: &str = "help";
 /// What the virtual machine keeps for us while ADB is on.
 #[derive(Default)]
-pub struct Side { pub log: log::Ring, /* the number of the last question to Java */ asked: u32, pub said: Vec<(u32, i32, String, String)>, /* who hears something before he has his answer, for as long as he waits */ live: Vec<(u32, Weak<RefCell<Vec<u8>>>)>, /* what apps have started, and what the shell has let go on beside itself */ pub jobs: Vec<exec::Proc>, asides: Vec<exec::Aside>, casts: Vec<Weak<scrcpy::Cast>> }
+pub struct Side { pub log: log::Ring, /* the number of the last question to Java */ asked: u32, pub said: Vec<(u32, i32, String, String)>, /* who hears something before he has his answer, for as long as he waits */ live: Vec<(u32, Weak<RefCell<Vec<u8>>>)>, /* what apps have started, and what the shell has let go on beside itself */ pub jobs: Vec<exec::Proc>, asides: Vec<exec::Aside>, casts: Vec<Weak<scrcpy::Cast>>, /* ports that somebody has called from outside, and until when (ns) whoever listened there beside the app before this one is awaited */ called: Vec<(u16, u64)> }
 impl Side { pub fn tell(&mut self, id: u32, b: &[u8]) { if let Some(l) = self.live.iter().find(|l| l.0 == id).and_then(|l| l.1.upgrade()) { l.borrow_mut().extend(b); } } }
 
 pub struct Shared { m: Cell<*mut Machine>, vm: Cell<*mut Vm>, /* questions to Java that the process of an app has, else None */ own: RefCell<Option<VecDeque<String>>>, /* nobody waits for the job who could ask Java for it */ loose: Cell<bool>, moved: Cell<bool>, wake: Cell<u64>, shut: RefCell<Vec<i32>>, /* its number, and whose child it is */ pid: Cell<(u32, u32)>, /* one that goes on beside a shell: its words, and since when it runs (1/100 s) */ line: RefCell<(Vec<String>, u64)>, /* signals that its programs hold back, and those that they do not hear */ mask: Cell<(u64, u64)>, leaving: Cell<bool>, /* a job that the process of an app has, but not in its own name: UiAutomation speaks for the shell */ shell: Cell<bool>, /* the job at hand goes on in the next process, with these words */ follow: RefCell<Option<Vec<String>>>, /* bytes that went where nobody waits, since the last turn */ lot: Cell<usize>, /* the terminal of a job that native code has started, the group that it belongs to there, and a signal for its program */ tty: RefCell<Option<Rc<crate::pty::Pty>>>, group: Cell<u32>, sig: Cell<u8>, /* how many programs of it have the terminal */ busy: Cell<u32>, /* it is one program and nothing else, which hears signals itself: those on their way to it, and those that it has been sent */ real: Cell<bool>, hits: Cell<u64>, sent: Cell<u64>, /* what its program has open beyond the first three: which one and what it is (Program::more), and where it leads */ more: RefCell<Vec<(String, sh::Io)>>, /* whoever waits for an answer of Java, or for the app to take in what he has sent it, has one of these */ asks: Rc<()> }
@@ -452,17 +452,28 @@ fn service(cx: &Cx, name: &str, rx: Rc<Pipe>, tx: Rc<Pipe>) -> Option<Job> {
 }
 /// A local socket of an app.
 fn door(cx: &Cx, name: &[u8], rx: Rc<Pipe>, tx: Rc<Pipe>) -> Option<Job> {
-    let f = &mut cx.vm().ext.files;
-    let fd = match name.strip_prefix(b"tcp:") {
-        // a server of the app (adb forward tcp:N tcp:M)
-        Some(p) => { let p: u16 = std::str::from_utf8(p).ok()?.parse().ok()?; let kind = f.dial(&(SELF, 1), &(SELF, p))?; f.add(crate::vfs::OpenFile { kind, pos: 0, flags: 2, path: String::new() }) }
-        None => f.unix(2),
-    };
-    let s = File { cx: cx.clone(), fd };
-    if !name.starts_with(b"tcp:") { f.unix_call(fd, name, true).ok()?; }
-    crate::natives::io::wake_io(cx.vm());
     rx.asked.set(Some(false));
+    if let Some(p) = name.strip_prefix(b"tcp:") {
+        let (c, p) = (cx.clone(), std::str::from_utf8(p).ok()?.parse().ok()?);
+        if let Some(s) = dial(cx, p) { return Some(Box::pin(carry(c, s, rx, tx))); }
+        let end = cx.vm().ext.adb.as_ref()?.called.iter().find(|x| x.0 == p)?.1;
+        if cx.vm().host.now() >= end { return None; }
+        return Some(Box::pin(async move { while c.vm().host.now() < end && !c.leaving() { if let Some(s) = dial(&c, p) { return carry(c, s, rx, tx).await; } c.sleep(10_000_000).await; } }));
+    }
+    let f = &mut cx.vm().ext.files;
+    let s = File { cx: cx.clone(), fd: f.unix(2) };
+    f.unix_call(s.fd, name, true).ok()?;
+    crate::natives::io::wake_io(cx.vm());
     Some(Box::pin(carry(cx.clone(), s, rx, tx)))
+}
+/// A server of the app, or of a helper beside it (adb forward tcp:N tcp:M)
+fn dial(cx: &Cx, port: u16) -> Option<File> {
+    let vm = cx.vm();
+    let kind = vm.ext.files.dial(&(SELF, 1), &(SELF, port))?;
+    let fd = vm.ext.files.add(crate::vfs::OpenFile { kind, pos: 0, flags: 2, path: String::new() });
+    crate::natives::io::wake_io(vm);
+    if let Some(s) = &mut vm.ext.adb { if !s.called.iter().any(|x| x.0 == port) { s.called.push((port, 0)); } }
+    Some(File { cx: cx.clone(), fd })
 }
 /// /proc/net/unix as the shell sees it: who listens at a local socket. Tools look there for the one of an app, or of a program that they have just started.
 pub fn sockets(vm: &Vm) -> String {

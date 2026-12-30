@@ -12,7 +12,7 @@ import java.io.*;
 
 /**
  * What tools for tests bring along: a package with nothing to show, started with `am instrument`, that looks at the app in front. It says what it sees and ends, or, with `-e socket NAME`, answers
- * one question for each connection, with calls that never wait for longer than they are told.
+ * one question for each connection, with calls that never wait for longer than they are told. `-e port N`: the same for whoever connects to this port.
  */
 public final class Helper extends Instrumentation {
     private Bundle args;
@@ -20,7 +20,8 @@ public final class Helper extends Instrumentation {
     @Override public void onStart() {
         super.onStart();
         Bundle b = new Bundle();
-        String name = args.getString("socket");
+        String name = args.getString("socket"), port = args.getString("port");
+        if (port != null) { serve(Integer.parseInt(port)); return; }
         if (name == null) { b.putString("saw", ask("tree", null)); finish(7, b); return; }
         try (LocalServerSocket s = new LocalServerSocket(name)) {
             b.putString("ready", name); b.putString("secret", args.getString("secret"));
@@ -28,6 +29,22 @@ public final class Helper extends Instrumentation {
             for (String q = ""; !q.equals("quit"); ) try (LocalSocket c = s.accept()) { q = line(c.getFileDescriptor()); say(c.getFileDescriptor(), ask(q, c)); }
         } catch (IOException | ErrnoException e) { b = new Bundle(); b.putString("fell", e.toString()); finish(1, b); return; }
         b = new Bundle(); b.putString("said", "goodbye"); finish(3, b);
+    }
+    private void serve(int port) {
+        Bundle b = new Bundle();
+        try (java.net.ServerSocket s = new java.net.ServerSocket(port)) {
+            for (String q = ""; !"quit".equals(q); ) try (java.net.Socket c = s.accept()) {
+                q = new BufferedReader(new InputStreamReader(c.getInputStream())).readLine();
+                if (q == null) continue;
+                // `hear Q`: it says that it has heard, and has some work with the answer when that is done. So does every server that speaks HTTP/2
+                boolean hears = q.startsWith("hear ");
+                if (hears) c.getOutputStream().write("heard, ".getBytes());
+                String a = ask(hears ? q.substring(5) : q, null);
+                for (long t = SystemClock.uptimeMillis() + 150; hears && SystemClock.uptimeMillis() < t; ) { }
+                c.getOutputStream().write(a.getBytes());
+            }
+        } catch (IOException e) { b.putString("fell", e.toString()); }
+        finish(4, b);
     }
     private static final int DONTWAIT = 0x40, NOSIGNAL = 0x4000;
     private static void await(FileDescriptor f, int what) throws ErrnoException { StructPollfd p = new StructPollfd(); p.fd = f; p.events = (short) what; if (Os.poll(new StructPollfd[] { p }, 5000) != 1) throw new ErrnoException("poll", OsConstants.ETIMEDOUT); }
@@ -50,6 +67,12 @@ public final class Helper extends Instrumentation {
                 case "process": return Process.myPid() + " " + Application.getProcessName() + " " + getContext().getPackageName() + " " + getTargetContext().getPackageName() + " " + getTargetContext().getApplicationContext().getClass().getSimpleName();
                 case "tree": { StringBuilder s = new StringBuilder(); AccessibilityNodeInfo r = root(); s.append(r.getPackageName()); all(r, n -> { if (n.getText() != null && n.getText().length() > 0) s.append('|').append(n.getText()); }); return s.toString(); }
                 case "ids": { StringBuilder s = new StringBuilder(); all(root(), n -> { if (n.getViewIdResourceName() != null) s.append(n.getViewIdResourceName()).append(' '); }); return s.toString(); }
+                case "sees": { android.content.pm.PackageManager m = getContext().getPackageManager(); boolean y; try { m.getPackageInfo(w[1], 0); y = true; } catch (android.content.pm.PackageManager.NameNotFoundException e) { y = false; } return (m.getLaunchIntentForPackage(w[1]) != null) + " " + y; }
+                // tools do this so that their side forgets what it knows about views
+                case "forget": try { getUiAutomation().setServiceInfo(null); return "taken"; } catch (NullPointerException e) { return "refused"; }
+                case "open": getContext().startActivity(getContext().getPackageManager().getLaunchIntentForPackage(w[1])); return "opens";
+                // one has been told to go, and the next one is asked for before it has gone
+                case "instead": { String[] p = w[1].split(" "); try (InputStream i = new ParcelFileDescriptor.AutoCloseInputStream(getUiAutomation().executeShellCommand("am force-stop " + p[0]))) { while (i.read() >= 0) { } } return ask("open " + p[1], null); }
                 case "press": return "" + root().findAccessibilityNodeInfosByViewId(w[1]).get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
                 case "tap": { String[] p = w[1].split(" "); long t = SystemClock.uptimeMillis(); boolean y = true; for (int a = 0; a < 2; a++) { MotionEvent e = MotionEvent.obtain(t, SystemClock.uptimeMillis(), a, Float.parseFloat(p[0]), Float.parseFloat(p[1]), 0); e.setSource(InputDevice.SOURCE_TOUCHSCREEN); y &= getUiAutomation().injectInputEvent(e, true); } return "" + y; }
                 // tools often look for a moment at what a key has done before they answer

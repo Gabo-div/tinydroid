@@ -137,10 +137,14 @@ pub async fn run(sh: &mut Sh, a: &[String], name: &str, fd: &Fds) -> Option<i32>
         }
         "cmd" => match arg(1) { "" | "-l" => say("Currently running services:\n  activity\n  package\n  settings\n  window\n".into()).await, "activity" => { let v = [&["am".to_string()], &a[2..]].concat(); return Box::pin(run(sh, &v, "am", fd)).await; } "settings" | "appops" | "content" | "uimode" | "clipboard" | "connectivity" => ask(&a[1..]).await, "window" => { let v: Vec<String> = std::iter::once("wm".to_string()).chain(a[2..].iter().cloned()).collect(); return Box::pin(run(sh, &v, "wm", fd)).await; } "input" => input(cx, &a[1..], fd).await, "statusbar" | "notification" | "wifi" | "phone" | "jobscheduler" | "overlay" | "shortcut" | "power" | "battery" | "deviceidle" | "device_config" | "stats" => err(format!("cmd: {} has no commands in Tinydroid\n", arg(1))).await, x => { err(format!("cmd: Can't find service: {x}\n")).await; 20 } },
         "am" if arg(1) == "instrument" && a.iter().any(|x| x == "-w") => {
+            // beside a shell nobody hears that this process goes: see exec::going
+            if !cx.0.line.borrow().0.is_empty() { *cx.0.follow.borrow_mut() = Some(a.to_vec()); }
             let (c, o, e, any) = cx.hear(a, &fd.o).await;
+            cx.0.follow.take();
             fd.o.write(cx, o.as_bytes()).await;
             fd.e.write(cx, e.as_bytes()).await;
             match c {
+                -1 if !exec::called(cx.vm()).is_empty() => cx.follow(a.to_vec()).await,
                 // whoever has said something ran beside the app, and goes with its process
                 ..0 if any && !a.iter().any(|x| x == "-m") => say("INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n".into()).await,
                 0 if !any => cx.follow(vec![]).await,

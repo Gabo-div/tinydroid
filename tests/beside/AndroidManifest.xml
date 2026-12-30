@@ -1,8 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android" package="id.tinydroid.beside" android:versionCode="1" android:versionName="1.0">
     <uses-sdk android:minSdkVersion="26" android:targetSdkVersion="30" />
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
     <instrumentation android:name=".Helper" android:targetPackage="id.tinydroid.beside" />
     <application android:label="Beside">
+        <!-- Google's library brings this page along: nobody outside can open it -->
+        <activity android:name="com.google.android.gms.common.api.GoogleApiActivity" android:exported="false" />
         <service android:name=".Board" android:permission="android.permission.BIND_INPUT_METHOD">
             <intent-filter><action android:name="android.view.InputMethod" /></intent-filter>
         </service>

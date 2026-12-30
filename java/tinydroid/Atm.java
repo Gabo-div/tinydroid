@@ -152,6 +152,20 @@ public abstract class Atm extends IActivityTaskManager.Stub {
     boolean going() { return leaving != null || Sys.rather(null); }
     /** The app is being put away already: something else comes in its place now. False: it is not. */
     synchronized boolean rather(String cmd) { if (leaving == null || leaving.isEmpty()) return Sys.rather(cmd); leaving = cmd; return true; }
+    /** What another process has to open for this, null: there is no app for it */
+    private static String other(Intent i) {
+        String p = i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage();
+        Apps.App to = p == null ? null : Apps.find(p);
+        if (i.getComponent() == null) {
+            if (i.hasCategory(Intent.CATEGORY_HOME)) return "home";
+            ResolveInfo r = Pm.get().someone(i, i.getType(), 0x10000);
+            if (r != null) to = Apps.find(r.activityInfo.packageName);
+            if (to != null && (r != null || !to.main.isEmpty())) i = new Intent(i).setClassName(to.pkg, r != null ? r.activityInfo.name : to.main); else to = null;
+        }
+        return to == null ? null : "open " + to.file + " " + i.toUri(Intent.URI_INTENT_SCHEME);
+    }
+    /** Somebody else than the app in front starts this, a command or a helper beside it. If that app makes way already, this is what comes. False: it does not, or nobody takes this. */
+    boolean instead(Intent i) { String x = going() ? other(i) : null; return x != null && rather(x); }
     /** The app in front has ended: what was to come in its place does so at once, or else the home screen. */
     synchronized void over() { String c = leaving; leaving = ""; Sys.host(c == null || c.isEmpty() ? "home" : c); }
     private void gone() {
@@ -401,6 +415,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
     /** Any thread may start an activity, and several may do so at the same time. Finding out which one is meant takes long; the stack changes behind the lock of this object. */
     int start(Intent i, String type, IBinder to, int req, String who, Bundle wish) {
         Log.d("ActivityTaskManager", "START u0 " + i + (req >= 0 ? " for result " + req : ""));
+        if (Realm.guest() != null && instead(i)) return 0;
         if (Ask.PERMS.equals(i.getAction()) && i.getComponent() == null) {
             if (of(to) == null || Ask.open(i.getStringArrayExtra(Ask.NAMES)).isEmpty()) { permissions(i, of(to), req, who); return 0; }
             return start(new Intent(i).setPackage(null).setComponent(new ComponentName("android", "tinydroid.Ask")), null, to, req, who == null ? "@android:requestPermissions:" : who, wish);

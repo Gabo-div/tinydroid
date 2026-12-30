@@ -897,6 +897,8 @@ impl Files {
     pub fn over() -> Fd { Rc::new(RefCell::new(OpenFile { kind: FKind::Chan(Some(Default::default()), None), pos: 0, flags: 2, path: String::new() })) }
     /// Those that somebody of this realm has opened and nobody has closed
     pub fn of(&self, realm: u16) -> Vec<i32> { self.own.iter().filter(|x| x.1 == realm).map(|x| x.0).collect() }
+    /// The ports at which it lets others in
+    pub fn serves(&self, realm: u16) -> Vec<u16> { self.of(realm).into_iter().filter(|f| self.door(*f).is_ok()).filter_map(|f| Some(self.tcp_end(f, false)?.1)).collect() }
     pub fn add(&mut self, f: OpenFile) -> i32 { self.add_fd(Rc::new(RefCell::new(f))) }
     pub fn add_fd(&mut self, f: Fd) -> i32 { self.add_from(f, 0) }
     /// It gets the first free number from there on: a shell keeps what it puts aside at 10 and above, out of the way of its scripts.

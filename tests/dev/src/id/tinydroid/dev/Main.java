@@ -61,6 +61,8 @@ public class Main extends Activity {
             }
             // a page of a server, as long as it is
             case "get": { HttpURLConnection h = (HttpURLConnection) new URL(i.getStringExtra("url")).openConnection(); h.setConnectTimeout(5000); say("got " + i.getStringExtra("tag") + ' ' + sum(all(h.getInputStream()))); break; }
+            // does it know this package, and could it open it?
+            case "sees": { android.content.pm.PackageManager m = getPackageManager(); boolean y; try { m.getPackageInfo(i.getStringExtra("pkg"), 0); y = true; } catch (android.content.pm.PackageManager.NameNotFoundException e) { y = false; } say("sees " + (m.getLaunchIntentForPackage(i.getStringExtra("pkg")) != null) + ' ' + y); break; }
             // so many bytes there and back
             case "send": {
                 byte[] b = new byte[i.getIntExtra("n", 100)];

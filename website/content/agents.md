@@ -82,6 +82,10 @@ or by hand, with the test installed beside the app and signed with the same key:
 
 Gradle uses every device that adb lists, unless `ANDROID_SERIAL` names one. Without that, a Tinydroid that is there twice runs the tests twice.
 
+Flows for [Maestro](https://maestro.dev) run as on a phone:
+
+    maestro --device localhost:5555 test flow.yaml
+
 ## Reach a server on the computer
 
 In the app, `10.0.2.2` is the computer, as in the official emulator. If the app asks for `localhost`:

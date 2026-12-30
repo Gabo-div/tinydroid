@@ -338,8 +338,8 @@ final class Adb {
             throw new SecurityException(x);
         }
         PackageParser.Package p = new PackageParser().parsePackage(new File(on.file), 0);
-        // (every package has the page with its details)
-        p.activities.removeIf(x -> x.info.name.equals(PackageManager.APP_DETAILS_ACTIVITY_CLASS_NAME));
+        // (every package has the page with its details, and with Google's library comes one on which the Play Services ask for something, which are not there)
+        p.activities.removeIf(x -> x.info.name.equals(PackageManager.APP_DETAILS_ACTIVITY_CLASS_NAME) || x.info.name.equals("com.google.android.gms.common.api.GoogleApiActivity"));
         if (p.activities.isEmpty()) {
             if (p.applicationInfo.processName == null) p.applicationInfo.processName = p.packageName;
             later = w;
@@ -364,16 +364,6 @@ final class Adb {
         return false;
     }
     private static void now(String c) { if (!Atm.get().rather(c)) Sys.host(c); }
-    /** What another process has to open for this. `to`: the app that it names; null: there is no app for it */
-    private static String other(Intent i, Apps.App to) {
-        if (i.getComponent() == null) {
-            if (i.hasCategory(Intent.CATEGORY_HOME)) return "home";
-            ResolveInfo r = Pm.get().someone(i, i.getType(), 0x10000);
-            if (r != null) to = Apps.find(r.activityInfo.packageName);
-            if (to != null && (r != null || !to.main.isEmpty())) i = new Intent(i).setClassName(to.pkg, r != null ? r.activityInfo.name : to.main); else to = null;
-        }
-        return to == null ? null : "open " + to.file + " " + i.toUri(Intent.URI_INTENT_SCHEME);
-    }
     private int start(Intent i) {
         Pm pm = Pm.get();
         String cur = pm.app.packageName;
@@ -395,8 +385,7 @@ final class Adb {
             // the app in front starts afresh, without a word to the old one
             if (p.equals(cur) && !pm.home()) { now("open " + Boot.file + " " + i.toUri(Intent.URI_INTENT_SCHEME)); return 0; }
         }
-        // the app in front makes way for something else already: that is this now
-        if (Atm.get().going()) { String x = other(i, to); if (x != null && Atm.get().rather(x)) return 0; }
+        if (Atm.get().instead(i)) return 0;
         final long t = SystemClock.uptimeMillis();
         int r = Atm.get().start(i, i.getType(), null, -1);
         if (r == 3) e.append("Warning: Activity not started, intent has been delivered to currently running top-most instance.\n");
@@ -458,6 +447,7 @@ final class Adb {
                 if (x == null) { o.append("Failure [DELETE_FAILED_INTERNAL_ERROR]\n"); return 1; }
                 if (x.system) { o.append("Failure [DELETE_FAILED_INTERNAL_ERROR: part of the system]\n"); return 1; }
                 boolean front = x.pkg.equals(Pm.get().app.packageName);
+                Realm.stop(x.pkg);
                 if (f.contains("-k")) { Apps.rm(new File("/data/app-lib/" + x.pkg)); Apps.forget(x); Apps.rm(new File(x.file)); } else Apps.remove(x);
                 o.append("Success\n");
                 if (front || Pm.get().home()) Atm.get().over();

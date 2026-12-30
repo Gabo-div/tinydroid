@@ -495,11 +495,27 @@ pub fn leaves(m: &mut Machine) {
     for a in every(&m.vm) { if a.cx.0.real.get() { a.cx.0.leaving.set(true); } }
     tick(m);
 }
+/// Ports at which helpers beside the app listen (`am instrument`), and that somebody has called from outside. He thinks that they stay, as they do on a phone: they begin anew
+/// beside the next app, and count while they are on their way.
+pub fn called(vm: &Vm) -> Vec<u16> {
+    let l: Vec<u16> = vm.realms.all.iter().enumerate().skip(1).filter(|r| !r.1.over).flat_map(|r| vm.ext.files.serves(r.0 as u16)).collect();
+    vm.ext.adb.iter().flat_map(|s| &s.called).filter(|(p, t)| l.contains(p) || vm.host.now() < *t).map(|x| x.0).collect()
+}
+/// Is one of them at work? What it has said so far need not be the answer that somebody waits for: over HTTP/2 both sides say more than that.
+pub fn works(vm: &Vm) -> bool {
+    let l = called(vm);
+    !l.is_empty() && vm.threads.iter().flatten().any(|t| t.realm != 0 && !t.dead && t.wait == crate::vm::Wait::None && vm.ext.files.serves(t.realm).iter().any(|p| l.contains(p)))
+}
+/// One of them, in the next process
+pub fn awaits(vm: &mut Vm, port: &str) { let t = vm.host.now() + 15_000_000_000; if let (Some(s), Ok(p)) = (&mut vm.ext.adb, port.parse()) { s.called.push((p, t)); } }
+/// A helper is over. Nobody waits for it any more, and nobody has called the next one yet that listens where it did.
+pub fn forget(vm: &mut Vm, realm: u16) { let l = vm.ext.files.serves(realm); if let Some(s) = &mut vm.ext.adb { s.called.retain(|x| !l.contains(&x.0)); } }
 /// Those that go on, for `resume`
 pub fn going(vm: &Vm) -> Vec<String> {
+    let helpers = !called(vm).is_empty();
     let hex = |w: &[String]| w.join("\u{1}").bytes().map(|b| format!("{b:02x}")).collect::<String>();
     let one = |a: &Aside| { let l = a.cx.0.line.borrow(); Some(format!("{}/{}:{}:{}", a.pid(), l.1, hex(&l.0), hex(a.cx.0.follow.borrow().as_ref()?))) };
-    every(vm).filter_map(one).collect()
+    every(vm).filter(|a| a.code.get().is_none() && (a.cx.0.real.get() || helpers)).filter_map(one).collect()
 }
 /// One that began in the process before this one
 pub fn resume(vm: &mut Vm, s: &str) -> Option<()> {

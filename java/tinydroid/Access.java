@@ -155,7 +155,8 @@ public abstract class Access extends IAccessibilityManager.Stub {
         private static IAccessibilityInteractionConnection at(Eye e) { return IAccessibilityInteractionConnection.Stub.asInterface(Realm.see(e.c.asBinder())); }
         private static int pid() { return android.os.Process.myPid(); }
         public AccessibilityServiceInfo getServiceInfo() { return all.info; }
-        public void setServiceInfo(AccessibilityServiceInfo i) { all.info = i; all.tell(); }
+        // (tools ask for nothing at all, and hear of it as on a phone: before that their side has forgotten what it knew about views, and that is what they want)
+        public void setServiceInfo(AccessibilityServiceInfo i) { all.info = java.util.Objects.requireNonNull(i); all.tell(); }
         public AccessibilityWindowInfo.WindowListSparseArray getWindows() { Probe.robot(); AccessibilityWindowInfo.WindowListSparseArray a = new AccessibilityWindowInfo.WindowListSparseArray(); a.put(0, all.windows()); return a; }
         public AccessibilityWindowInfo getWindow(int id) { Probe.robot(); for (AccessibilityWindowInfo w : all.windows()) if (w.getId() == id || id == AccessibilityWindowInfo.ACTIVE_WINDOW_ID && w.isActive()) return w; return null; }
         public int getWindowIdForLeashToken(IBinder t) { return AccessibilityWindowInfo.UNDEFINED_WINDOW_ID; }

@@ -287,7 +287,7 @@ def beside(d):
     H = 'id.tinydroid.beside'; d.says('install a helper', 0, '^Success$', 'install', '-r', helper()); start = lambda o='': f'am instrument -w {o} {H}/.Helper'; CRASH = 'INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n'
     def ask(q, name='beside.sock'):
         """One question for one that serves"""
-        P = d.a('forward', 'tcp:0', f'localabstract:{name}')[1]
+        P = d.a('forward', 'tcp:0', name if ':' in name else f'localabstract:{name}')[1]
         if not P.isdigit(): return P
         try:
             with socket.create_connection(('127.0.0.1', int(P)), 20) as s:
@@ -313,7 +313,7 @@ def beside(d):
     with serves('-e secret s3cr3t') as h:
         d.eq('word for word', h[1](), 'INSTRUMENTATION_STATUS: ready=beside.sock\nINSTRUMENTATION_STATUS: secret=s3cr3t\nINSTRUMENTATION_STATUS_CODE: 2\n'); d.ok('nobody else hears that', 's3cr3t' not in d.out('logcat -d'), d.out('logcat -d | grep s3cr3t'))
         d.eq('whoever comes from adb is the shell', ask('who'), '2000 2000'); p = d.out(f'pidof {H}'); d.ok('a process of its own', p.isdigit() and p != '4321', p); d.eq('and it knows that', ask('process'), f'{p} {H} {H} {H} Application'); d.like('ps', f'^u0_a85 +{p} .* {H}$', d.out('ps -A'))
-        d.eq('eyes', ask('tree'), f'{DEV}|Dev|PRESS|pressed 1'); d.eq('fingers', ask('tap 200 200'), 'true'); d.hears('and the app feels them', '^pressed 2$'); d.eq('it writes', ask('write a b'), 'true'); d.eq('and sees that', ask('tree'), f'{DEV}|Dev|PRESS|pressed 2|a b'); d.eq('Back is for the keyboard first', (ask('tap 200 540'), ask('key 4'), ask('tree')), ('true', 'true', f'{DEV}|Dev|PRESS|pressed 2|a b')); d.eq('a picture', ask('picture'), '720x1280'); d.eq('a lot to say', len(ask('much 700000')), 700000)
+        d.eq('eyes', ask('tree'), f'{DEV}|Dev|PRESS|pressed 1'); d.eq('it cannot look for nothing', ask('forget'), 'refused'); d.eq('fingers', ask('tap 200 200'), 'true'); d.hears('and the app feels them', '^pressed 2$'); d.eq('it writes', ask('write a b'), 'true'); d.eq('and sees that', ask('tree'), f'{DEV}|Dev|PRESS|pressed 2|a b'); d.eq('Back is for the keyboard first', (ask('tap 200 540'), ask('key 4'), ask('tree')), ('true', 'true', f'{DEV}|Dev|PRESS|pressed 2|a b')); d.eq('a picture', ask('picture'), '720x1280'); d.eq('a lot to say', len(ask('much 700000')), 700000)
         # another computer asks a lot meanwhile: everybody hears his own answers, and no others
         two = lambda *a: subprocess.run([d.adb, *a], env=d.env | {'ANDROID_ADB_SERVER_PORT': str(d.port + 8001)}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60).stdout
         two('connect', d.name); d.eq('somebody else', two('-s', d.name, 'shell', 'i=0; while [ $i -lt 99 ]; do am get-current-user; i=$((i+1)); done').split(), ['0'] * 99); two('kill-server'); d.ok('that was not for it', h[0].poll() is None and h[1]().count('\n') == 3, h[1]())
@@ -362,7 +362,20 @@ def beside(d):
     with serves() as h: d.open(REL); d.ok('it ends with the process', ends(h), h[1]())
     d.eq('and still lies in the same place', d.out(f'pm path {H}'), at); d.eq('all of it', d.out(f'wc -c < {at[8:]}'), str(os.path.getsize(helper())))
     with serves(): d.eq('released: fingers', ask('tap 200 200'), 'true'); d.hears('released: and the app feels them', '^pressed 1$'); d.eq('released: eyes', ask('tree'), f'{REL}|Dev|PRESS|pressed 1')
-    d.a('uninstall', H); d.says('one that is gone', 1, 'INSTRUMENTATION_FAILED', 'shell', start())
+    # one that listens at a port, asked by a tool that thinks that it stays: it begins anew beside the next app, and whoever asks meanwhile waits for that
+    P = 'tcp:7009'; app = lambda p: f'am start -W -n {p}/id.tinydroid.dev.Main'; there = lambda: ask('tree', P).split('|')[0]; gone = lambda: d.until(lambda: d.sh(f'pidof {H}')[0] == 1)
+    def goes_on(how):
+        for what, c, p in (('another app', app(REL), REL), ('that one stops', f'am force-stop {REL}', HOME), ('the first one', app(DEV), DEV), ('home', 'input keyevent 3', HOME), ('and back', app(DEV), DEV)): d.sh(c); d.eq(f'{how}: {what}', (d.front(p) and True, there()), (True, p))
+        d.eq(f'{how}: it opens an app itself, and says so', ask(f'open {REL}', P), 'opens'); d.eq(f'{how}: and is there again', (d.front(REL) and True, there()), (True, REL))
+        d.eq(f'{how}: also when it has said something else before', (ask(f'hear open {DEV}', P), d.front(DEV) and True, there()), ('heard, opens', True, DEV)); d.open(REL)
+        d.eq(f'{how}: two changes, one after the other', (d.sh(f'am force-stop {REL}; {app(DEV)}')[0], there()), (0, DEV))
+        for p, q in ((DEV, REL), (REL, REL), (REL, DEV)): s = ask(f'instead {p} {q}', P); d.front(q); time.sleep(1); d.eq(f'{how}: it stops {p} and opens {q} at once', (s, d.front(q) and True, there()), ('opens', True, q)); d.open(q)
+    d.open(DEV); d.says('in the background nobody waits for it', 0, r'\A\Z', 'shell', f'{start("-e port 7009")} >/dev/null 2>&1 &'); d.eq('it is there', d.until(lambda: there() == DEV), True)
+    d.eq('it sees what is installed, as its manifest says', ask(f'sees {REL}', P), 'true true'); d.out(f'am start -n {DEV}/id.tinydroid.dev.Main --es do sees --es pkg {REL}'); d.hears('and the app does not see it for that', '^sees false false$'); goes_on('in the background')
+    with d.reads('port', 'shell', start('-e port 7009')) as h: d.eq('a new one takes its place', d.until(lambda: there() == DEV), True); goes_on('somebody waits'); d.ok('and still waits', h[0].poll() is None, h[1]()); d.out(f'am force-stop {H}'); d.ok('until it ends', ends(h), h[1]())
+    d.open(REL); d.eq('then it does not come back', (d.sh(f'pidof {H}'), ask('tree', P)), ((1, ''), ''))
+    d.out(f'{start("-e port 7009")} >/dev/null 2>&1 &'); d.eq('nobody has asked this one', d.until(lambda: d.sh(f'pidof {H}')[0] == 0), True); d.open(DEV); d.eq('it ends with the process', gone(), True)
+    d.out(f'{start("-e port 7009")} >/dev/null 2>&1 &'); d.eq('one more', d.until(lambda: there() == DEV), True); d.a('uninstall', H); d.eq('it goes with its package', gone(), True); d.says('one that is gone', 1, 'INSTRUMENTATION_FAILED', 'shell', start())
 
 def shell(d):
     """An ordinary shell: what it sees of apps and of the system, and `run-as`"""

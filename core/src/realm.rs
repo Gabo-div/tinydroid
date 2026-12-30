@@ -152,6 +152,7 @@ fn over(vm: &mut Vm, n: u16) {
     // (whoever had a last turn since `end` may have left something, too)
     let files = vm.ext.files.of(n);
     rest(vm, n, &files);
+    crate::adb::exec::forget(vm, n);
     for fd in files { let _ = crate::a64::proc::close(vm, fd); }
     vm.proc().sigs.retain(|k, _| k >> 8 != n as u32);
     let k = vm.new_thread("realm");

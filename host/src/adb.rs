@@ -2,7 +2,7 @@
 //! computer only. Nothing blocks and there is no thread: the loop of the program calls `pump`.
 use crate::os::sock::{self, Sock};
 use crate::serve::{back, raw};
-use tinydroid_core::adb::{Conn, Side};
+use tinydroid_core::adb::{exec, Conn, Side};
 use tinydroid_core::machine::Machine;
 use std::net::*;
 
@@ -52,10 +52,19 @@ impl Adb {
             if !moved || start.elapsed().as_millis() >= 8 || !m.vm.ext.fw.cmds.is_empty() { return if any { 0 } else { next }; }
         }
     }
+    /// Something is to take the place of this process. Whoever has asked a helper beside the app for what has led to that hears first that it is done.
+    pub fn answer(&mut self, m: &mut Machine) {
+        let t = std::time::Instant::now();
+        while self.c.iter().any(|c| c.1.asked()) && m.vm.exit_code.is_none() && t.elapsed().as_millis() < 400 {
+            let d = m.step(8_000_000).min(self.pump(m));
+            if d > 0 { self.sleep(d.min(10_000_000)); }
+        }
+    }
     /// Before the process is replaced: let commands that are done say so, end the others.
     pub fn finish(&mut self, m: &mut Machine) {
         let t = std::time::Instant::now();
         for c in &mut self.c { c.1.leave(); }
+        exec::leaves(m);
         while self.c.iter().any(|c| !c.1.idle()) && t.elapsed().as_millis() < 400 {
             let d = self.pump(m);
             if d > 0 { self.sleep(d.min(10_000_000)); }
@@ -64,14 +73,14 @@ impl Adb {
     }
     /// Descriptors for `resume`, which go through the change to another app. Who cannot go along hears so now: this process
     /// may live on for a while (Windows).
-    pub fn keep(&self) -> String { let f = |s: Sock| { crate::os::inherit(s); s.to_string() }; std::iter::once(f(raw(&self.l))).chain(self.c.iter().filter_map(|(s, c)| { let x = c.state(); if x.is_none() { sock::shut(raw(s), 2); } x.map(|x| format!("{}:{x}", f(raw(s)))) })).collect::<Vec<_>>().join(",") }
+    pub fn keep(&self, m: &Machine) -> String { let f = |s: Sock| { crate::os::inherit(s); s.to_string() }; std::iter::once(f(raw(&self.l))).chain(self.c.iter().filter_map(|(s, c)| { let x = c.state(); if x.is_none() { sock::shut(raw(s), 2); } x.map(|x| format!("{}:{x}", f(raw(s)))) })).chain(exec::going(&m.vm).into_iter().map(|x| format!("j:{x}"))).collect::<Vec<_>>().join(",") }
     pub fn resume(k: &str, m: &mut Machine) -> Option<Adb> {
         let mut v = k.split(',');
         let l: TcpListener = unsafe { back(v.next()?)? };
         let _ = l.set_nonblocking(true);
         sock::alone(raw(&l));
         on(m);
-        Some(Adb { l, c: v.filter_map(|x| { let (f, s) = x.split_once(':')?; let f = unsafe { back(f)? }; quick(&f); let mut c = Conn::resume(s)?; c.listen(m); Some((f, c)) }).collect(), buf: vec![] })
+        Some(Adb { l, c: v.filter_map(|x| { let (f, s) = x.split_once(':')?; if f == "j" { exec::resume(&mut m.vm, s); return None; } let f = unsafe { back(f)? }; quick(&f); let mut c = Conn::resume(s)?; c.listen(m); Some((f, c)) }).collect(), buf: vec![] })
     }
 }
 /// False if nothing could be sent.

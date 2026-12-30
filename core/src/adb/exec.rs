@@ -2,7 +2,7 @@
 //! Runtime.exec and ProcessBuilder. There are no other processes: what an app starts is a job of the same
 //! shell that adb talks to, with pipes that Java reads and writes like any other. A job sees what a program
 //! of an app sees: its own user, and nothing that only the shell of adb may do.
-use super::sh::{Fds, Io, Sh};
+use super::sh::{Fds, Io, Node, Sh};
 use super::*;
 use crate::natives::io::wake_io;
 use crate::vfs::{FKind, Fd, OpenFile, EAGAIN};
@@ -30,21 +30,24 @@ pub async fn take(cx: &Cx, e: &End, n: usize) -> Vec<u8> { let q = &e.0; cx.unti
 
 /// `code`: how it ended, less than 0 is the signal that did it. `native`: a child of native code, which waits for it itself. `tty`: the terminal in front of it.
 pub struct Proc { pid: u32, /* whose child it is, if its program is its own child at times (a64/child.rs) */ of: u32, cx: Cx, job: Option<Job>, code: Rc<Cell<Option<i32>>>, native: bool, tty: Option<Rc<Pty>> }
+impl Proc { /** The shell of adb has let it go on, and not the app */ fn far(&self) -> bool { !self.native && self.cx.0.own.borrow().is_none() } }
 const HUP: i32 = 1;
 const INT: i32 = 2;
+const KILL: i32 = 9;
 const TERM: i32 = 15;
 
 /// Programs that a phone does not have, or that are not for apps
-pub fn hidden(n: &str) -> bool { matches!(n, "fps" | "game" | "gl" | "cores" | "web" | "rotate" | "rate" | "help" | "start" | "stop") }
+pub fn hidden(n: &str) -> bool { matches!(n, "fps" | "game" | "gl" | "cores" | "web" | "rotate" | "rate" | "help" | "start" | "stop" | "app_process") }
 /// May a program of an app do this? The answer of a phone if not: exit code and complaint.
 pub fn refused(name: &str, a: &[String]) -> Option<(i32, String)> {
     let w = |i: usize| a.get(i).map_or("", |x| x.as_str());
     let deny = |s: String| Some((255, s));
     match name {
-        "fps" | "game" | "gl" | "cores" | "web" | "rotate" | "rate" | "help" => Some((127, format!("/system/bin/sh: {}: inaccessible or not found\n", a[0]))),
+        "fps" | "game" | "gl" | "cores" | "web" | "rotate" | "rate" | "help" | "app_process" => Some((127, format!("/system/bin/sh: {}: inaccessible or not found\n", a[0]))),
         "input" | "monkey" | "uiautomator" | "svc" | "content" | "appops" | "ime" | "run-as" | "start" | "stop" => deny(format!("{name}: Permission denied\n")),
         "reboot" => Some((1, "reboot: Operation not permitted\n".into())),
         "screencap" => Some((1, "Capturing failed.\n".into())),
+        "screenrecord" => Some((254, "ERROR: no display\n".into())),
         "setprop" => Some((1, format!("setprop: failed to set property '{}' to '{}'\n", w(1), w(2)))),
         "dumpsys" => deny(format!("Permission Denial: can't dump {} from pid=4321, uid=10085 due to missing android.permission.DUMP permission\n", if w(1).is_empty() { "services" } else { w(1) })),
         "cmd" if w(1) != "package" => deny(format!("cmd: Failure calling service {}: Operation not permitted\n", w(1))),
@@ -112,7 +115,8 @@ pub fn number(vm: &mut Vm) -> u32 {
     // (a program does not know which numbers the others have: it takes one that hardly anybody has)
     let pid = if vm.proc().exe.is_empty() { vm.next_seq as u32 % 20_000 + 5000 } else { vm.host.random(&mut b); u32::from_le_bytes(b) % 4_000_000 + 25_000 };
     vm.next_seq += 1;
-    pid
+    // (one that began in the process before this one has its number from there)
+    if every(vm).any(|a| a.pid() == pid) { number(vm) } else { pid }
 }
 fn add(vm: &mut Vm, p: Proc) { vm.ext.adb.get_or_insert_with(Default::default).jobs.push(p); }
 
@@ -125,7 +129,6 @@ pub fn over(vm: &mut Vm, pid: u32, of: u32, code: i32) { add(vm, Proc { pid, of,
 pub struct Has { pub f: [Option<Fd>; 3], pub more: Vec<(i32, Fd)>, /* signals that it does not hear, and those that are held back */ pub deaf: u64, pub held: u64 }
 pub fn launch(vm: &mut Vm, who: crate::a64::child::Who, argv: Vec<String>, env: Vec<String>, dir: String, Has { f, more, deaf, held }: Has) -> Result<(), i32> {
     let cx = Conn::new().cx;
-    cx.0.next.set(who.pid << 12);
     cx.0.pid.set((who.pid, who.of));
     cx.0.mask.set((held, deaf));
     cx.0.loose.set(true);
@@ -161,7 +164,7 @@ pub fn launch(vm: &mut Vm, who: crate::a64::child::Who, argv: Vec<String>, env: 
     Ok(())
 }
 /// Does one of them still run?
-pub fn working(vm: &Vm) -> bool { vm.ext.adb.as_ref().is_some_and(|s| s.jobs.iter().any(|p| p.job.is_some())) }
+pub fn working(vm: &Vm) -> bool { vm.ext.adb.as_ref().is_some_and(|s| s.jobs.iter().any(|p| p.job.is_some() && !p.far())) }
 /// The group of one of them, and setpgid for it if there is a new one
 pub fn group(vm: &mut Vm, pid: u32, new: u32) -> Option<u32> { let p = vm.ext.adb.as_ref()?.jobs.iter().find(|p| p.native && p.pid == pid)?; if new != 0 { p.cx.0.group.set(new); } Some(p.cx.0.group.get()) }
 /// This one goes on under the number of somebody who was there before
@@ -194,7 +197,7 @@ pub fn kill(vm: &mut Vm, who: i32, sig: i32) -> Option<i64> {
     let own = if who == 0 && !vm.proc().exe.is_empty() { vm.proc().who.group } else { who.unsigned_abs() };
     let l = &mut vm.ext.adb.as_mut()?.jobs;
     let (mut any, mut hit) = (false, vec![]);
-    for p in l.iter_mut().filter(|p| who != -1 && own != 0 && (who != 0 && p.pid == own || who <= 0 && p.native && p.cx.0.group.get() == own)) {
+    for p in l.iter_mut().filter(|p| !p.far() && who != -1 && own != 0 && (who != 0 && p.pid == own || who <= 0 && p.native && p.cx.0.group.get() == own)) {
         any = true;
         // (a program hears it itself, except for what nobody can hear)
         if p.job.is_some() && p.cx.0.real.get() && matches!(sig, 1..=8 | 10..=18 | 20..=64) { p.cx.0.hits.set(p.cx.0.hits.get() | 1 << (sig - 1)); continue; }
@@ -253,7 +256,6 @@ fn start(vm: &mut Vm, a: A) -> NRes {
     let io = (|| { let i = end(vm, 0, false)?; let o = end(vm, 1, true)?; let e = if joined { o.clone() } else { end(vm, 2, true)? }; Ok(Fds { i, o, e }) })();
     let fd: Fds = match io { Ok(f) => f, Err(e) => return say(e) };
     let pid = number(vm);
-    cx.0.next.set(pid << 12);
     cx.0.pid.set((pid, crate::a64::child::first()));
     // (an app holds back some, and what it starts begins like that)
     cx.0.mask.set((crate::a64::proc::QUIET, crate::a64::signal::deaf(vm)));
@@ -394,8 +396,121 @@ async fn serve(cx: Cx, path: String, cwd: String, args: Vec<String>, env: Vec<St
     cx.vm().ext.files.fs.links();
     for _ in 0..1000 { if let Some(c) = r.borrow_mut().code() { if c > 127 { cx.vm().log(5, "exec", &format!("{} ended with {c}", p.path)); } code.set(code.get().or(Some(c))); return; } cx.sleep(2_000_000).await; }
 }
-/// All that apps have started ends here: another one is about to take the place of this one.
-pub fn end(vm: &mut Vm) { let j = vm.ext.adb.as_mut().map(|s| std::mem::take(&mut s.jobs)); drop(j); }
+/// All that apps have started ends here, and the shell with them: another one is about to take the place of this one.
+pub fn end(m: &mut Machine) { leaves(m); let j = m.vm.ext.adb.as_mut().map(|s| std::mem::take(&mut s.jobs)); drop(j); }
+
+// ---- what a shell lets go on beside itself (`&`) ----
+/// How it has ended, as in Proc
+pub type Code = Rc<Cell<Option<i32>>>;
+/// `user`: the app in whose name it runs (`run-as`). The rest is in `cx`.
+pub struct Aside { cx: Cx, user: Option<String>, code: Code }
+impl Aside {
+    pub fn pid(&self) -> u32 { self.cx.0.pid.get().0 }
+    /// Its words
+    pub fn line(&self) -> Vec<String> { self.cx.0.line.borrow().0.clone() }
+    pub fn name(&self) -> String { self.line().first().map_or("sh", |x| x.rsplit('/').next().unwrap()).into() }
+    /// Whose it is, as `ps` says it
+    pub fn user(&self) -> &'static str { if self.user.is_some() || self.cx.app() { "u0_a85" } else { "shell" } }
+}
+/// Also those that are over, until the next one begins
+fn every(vm: &Vm) -> impl Iterator<Item = &Aside> { vm.ext.adb.iter().flat_map(|s| &s.asides) }
+/// Those that run, as far as they are there for whoever asks: an app sees its own, and adb those of its shells
+pub fn asides(vm: &Vm) -> impl Iterator<Item = &Aside> {
+    let w = &vm.ext.files.watch;
+    every(vm).filter(move |a| a.code.get().is_none() && a.cx.app() != w.shell.get() && w.user.borrow().as_ref().is_none_or(|u| a.user.as_ref() == Some(u)))
+}
+fn go(vm: &mut Vm, cx: Cx, work: Pin<Box<dyn Future<Output = i32>>>) -> Code {
+    let (code, user) = (Code::default(), vm.ext.files.watch.user.borrow().clone());
+    let (c, k, u) = (cx.clone(), code.clone(), user.clone());
+    let job: Job = Box::pin(async move { let r = match u { Some(u) => c.named(&u, work).await, None => work.await }; k.set(Some(r & 255)); });
+    let s = vm.ext.adb.get_or_insert_with(Default::default);
+    s.asides.retain(|a| a.code.get().is_none());
+    s.asides.push(Aside { cx: cx.clone(), user, code: code.clone() });
+    s.jobs.push(Proc { pid: cx.0.pid.get().0, of: 0, cx, job: Some(job), code: code.clone(), native: false, tty: None });
+    code
+}
+/// This part of a script goes on beside the rest of it: its number, and later how it ended. When this returns it has begun.
+pub async fn beside(sh: &Sh, n: &Node, fd: Fds) -> (u32, Code) {
+    let (vm, from, cx, n) = (sh.cx.vm(), &sh.cx.0, Conn::new().cx, n.clone());
+    let pid = number(vm);
+    cx.0.pid.set((pid, sh.number()));
+    cx.0.line.borrow_mut().1 = vm.host.now() / 10_000_000;
+    // (what a shell of an app starts belongs to the app)
+    if from.own.borrow().is_some() { *cx.0.own.borrow_mut() = Some(VecDeque::new()); cx.0.loose.set(true); cx.0.shell.set(from.shell.get()); cx.0.mask.set(from.mask.get()); }
+    let (mut s, c) = (sh.clone(), cx.clone());
+    // (a command by itself is that program, and no shell any more)
+    (s.cx, s.kids, s.reads) = (cx.clone(), vec![], !matches!(n, Node::Cmd(..)));
+    let code = go(vm, cx.clone(), Box::pin(async move {
+        c.0.line.borrow_mut().0 = vec!["/system/bin/sh".into()];
+        c.moved();
+        let r = s.run(&n, Fds { i: Io::Null, ..fd }).await;
+        s.over.unwrap_or(r)
+    }));
+    sh.cx.moved();
+    sh.cx.until(|| (sh.cx.leaving() || !cx.0.line.borrow().0.is_empty()).then_some(())).await;
+    (pid, code)
+}
+/// The words with which a program in the next process waits for one that has gone there with it
+pub const WAIT: &str = "--wait";
+/// Somebody has one of them in front of him. When he goes (Ctrl-C, the end of adb) it hears that, as if its terminal was closed.
+pub async fn wait(cx: &Cx, pid: u32) -> i32 {
+    struct Front(Cx);
+    impl Drop for Front { fn drop(&mut self) { self.0.0.hits.set(self.0.0.hits.get() | 1 << (HUP - 1)); } }
+    let Some((c, code)) = every(cx.vm()).find(|a| a.pid() == pid).map(|a| (a.cx.clone(), a.code.clone())) else { return 127 };
+    let name = c.0.line.borrow().0[0].clone();
+    let _front = Front(c);
+    cx.until(|| (cx.leaving() || code.get().is_some()).then_some(())).await;
+    match code.get() { Some(c) => status(c), None => cx.follow(vec![name, WAIT.into(), pid.to_string()]).await }
+}
+/// The code of a program, as a shell has it
+pub fn status(c: i32) -> i32 { if c < 0 { 128 - c } else { c } }
+/// kill(1). False: there is none with this number
+pub fn signal(vm: &Vm, pid: u32, sig: i32) -> bool {
+    let Some(a) = asides(vm).find(|a| a.pid() == pid) else { return false };
+    match sig {
+        // (as in `kill` above)
+        0 | 17..=23 | 28 => {}
+        1..=64 if sig != KILL && a.cx.0.real.get() => a.cx.0.hits.set(a.cx.0.hits.get() | 1 << (sig - 1)),
+        _ => a.code.set(Some(-sig)),
+    }
+    true
+}
+/// What /proc has of one of them
+pub const FILES: [&str; 3] = ["cmdline", "comm", "stat"];
+pub fn file(vm: &Vm, pid: &str, what: &str) -> Option<Vec<u8>> {
+    let a = asides(vm).find(|a| a.pid().to_string() == pid)?;
+    let (n, of) = a.cx.0.pid.get();
+    Some(match what {
+        "cmdline" => a.line().iter().map(|x| format!("{x}\0")).collect::<String>(),
+        "comm" => format!("{:.15}\n", a.name()),
+        "stat" => format!("{n} ({:.15}) S {of} {n} {n} 0 -1 0 0 0 0 0 0 0 0 0 20 0 1 0 {}{}\n", a.name(), a.cx.0.line.borrow().1, " 0".repeat(30)),
+        _ => return None,
+    }.into_bytes())
+}
+/// This process is at its end. A film is whole then, and says how it goes on in the next one (`Cx::follow`); all others end with this one.
+pub fn leaves(m: &mut Machine) {
+    for a in every(&m.vm) { if a.cx.0.real.get() { a.cx.0.leaving.set(true); } }
+    tick(m);
+}
+/// Those that go on, for `resume`
+pub fn going(vm: &Vm) -> Vec<String> {
+    let hex = |w: &[String]| w.join("\u{1}").bytes().map(|b| format!("{b:02x}")).collect::<String>();
+    let one = |a: &Aside| { let l = a.cx.0.line.borrow(); Some(format!("{}/{}:{}:{}", a.pid(), l.1, hex(&l.0), hex(a.cx.0.follow.borrow().as_ref()?))) };
+    every(vm).filter_map(one).collect()
+}
+/// One that began in the process before this one
+pub fn resume(vm: &mut Vm, s: &str) -> Option<()> {
+    let words = |d: &str| Some(String::from_utf8(unhex(d)?).ok()?.split('\u{1}').map(String::from).collect::<Vec<_>>());
+    let (who, w) = s.split_once(':')?;
+    let ((pid, since), (line, w), cx) = (who.split_once('/')?, w.split_once(':')?, Conn::new().cx);
+    let (mut sh, w) = (Sh::new(cx.clone()), words(w)?);
+    cx.0.pid.set((pid.parse().ok()?, sh.number()));
+    *cx.0.line.borrow_mut() = (words(line)?, since.parse().ok()?);
+    sh.stays = true;
+    go(vm, cx, Box::pin(async move { cmds::run(&mut sh, w, Fds { i: Io::Null, o: Io::Null, e: Io::Null }).await }));
+    Some(())
+}
+
 /// `Cx` reaches everything through the machine, which a native method does not have; for questions about files a machine around the same virtual machine will do.
 struct Probe<'a> { vm: &'a mut Vm }
 impl Probe<'_> { fn with<T>(&mut self, cx: &Cx, f: impl FnOnce(&Cx) -> T) -> T { cx.0.vm.set(self.vm); let r = f(cx); cx.0.vm.set(std::ptr::null_mut()); r } }
@@ -420,6 +535,8 @@ pub fn tick(m: &mut Machine) -> u64 {
             if p.job.is_none() { if p.native { rang.push(p.of); } wake_io(&mut m.vm); }
         }
         m.vm.ext.files.watch.shell.set(!p.cx.app());
+        // (somebody has ended it: `signal`)
+        if p.code.get().is_some() { p.job = None; }
         for _ in 0..16 {
             p.cx.0.moved.set(false);
             p.cx.0.wake.set(u64::MAX);

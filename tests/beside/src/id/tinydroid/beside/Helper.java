@@ -1,0 +1,70 @@
+package id.tinydroid.beside;
+
+import android.app.*;
+import android.graphics.Bitmap;
+import android.net.*;
+import android.os.*;
+import android.os.Process;
+import android.system.*;
+import android.view.*;
+import android.view.accessibility.AccessibilityNodeInfo;
+import java.io.*;
+
+/**
+ * What tools for tests bring along: a package with nothing to show, started with `am instrument`, that looks at the app in front. It says what it sees and ends, or, with `-e socket NAME`, answers
+ * one question for each connection, with calls that never wait for longer than they are told.
+ */
+public final class Helper extends Instrumentation {
+    private Bundle args;
+    @Override public void onCreate(Bundle a) { super.onCreate(a); args = a; start(); }
+    @Override public void onStart() {
+        super.onStart();
+        Bundle b = new Bundle();
+        String name = args.getString("socket");
+        if (name == null) { b.putString("saw", ask("tree", null)); finish(7, b); return; }
+        try (LocalServerSocket s = new LocalServerSocket(name)) {
+            b.putString("ready", name); b.putString("secret", args.getString("secret"));
+            sendStatus(2, b);
+            for (String q = ""; !q.equals("quit"); ) try (LocalSocket c = s.accept()) { q = line(c.getFileDescriptor()); say(c.getFileDescriptor(), ask(q, c)); }
+        } catch (IOException | ErrnoException e) { b = new Bundle(); b.putString("fell", e.toString()); finish(1, b); return; }
+        b = new Bundle(); b.putString("said", "goodbye"); finish(3, b);
+    }
+    private static final int DONTWAIT = 0x40, NOSIGNAL = 0x4000;
+    private static void await(FileDescriptor f, int what) throws ErrnoException { StructPollfd p = new StructPollfd(); p.fd = f; p.events = (short) what; if (Os.poll(new StructPollfd[] { p }, 5000) != 1) throw new ErrnoException("poll", OsConstants.ETIMEDOUT); }
+    private static String line(FileDescriptor f) throws ErrnoException, IOException {
+        byte[] b = new byte[1000];
+        for (int n = 0; ; ) {
+            try { int k = Os.recvfrom(f, b, n, b.length - n, DONTWAIT, null); if (k == 0) return ""; n += k; } catch (ErrnoException e) { if (e.errno != OsConstants.EAGAIN) throw e; await(f, OsConstants.POLLIN); }
+            if (n > 0 && b[n - 1] == '\n') return new String(b, 0, n - 1);
+        }
+    }
+    private static void say(FileDescriptor f, String s) throws ErrnoException, IOException {
+        byte[] b = s.getBytes();
+        for (int n = 0; n < b.length; ) try { n += Os.sendto(f, b, n, b.length - n, DONTWAIT | NOSIGNAL, null, 0); } catch (ErrnoException e) { if (e.errno != OsConstants.EAGAIN) throw e; await(f, OsConstants.POLLOUT); }
+    }
+    private String ask(String q, LocalSocket c) {
+        String[] w = q.split(" ", 2);
+        try {
+            switch (w[0]) {
+                case "who": { Credentials k = c.getPeerCredentials(); return k.getUid() + " " + k.getGid(); }
+                case "process": return Process.myPid() + " " + Application.getProcessName() + " " + getContext().getPackageName() + " " + getTargetContext().getPackageName() + " " + getTargetContext().getApplicationContext().getClass().getSimpleName();
+                case "tree": { StringBuilder s = new StringBuilder(); AccessibilityNodeInfo r = root(); s.append(r.getPackageName()); all(r, n -> { if (n.getText() != null && n.getText().length() > 0) s.append('|').append(n.getText()); }); return s.toString(); }
+                case "ids": { StringBuilder s = new StringBuilder(); all(root(), n -> { if (n.getViewIdResourceName() != null) s.append(n.getViewIdResourceName()).append(' '); }); return s.toString(); }
+                case "press": return "" + root().findAccessibilityNodeInfosByViewId(w[1]).get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
+                case "tap": { String[] p = w[1].split(" "); long t = SystemClock.uptimeMillis(); boolean y = true; for (int a = 0; a < 2; a++) { MotionEvent e = MotionEvent.obtain(t, SystemClock.uptimeMillis(), a, Float.parseFloat(p[0]), Float.parseFloat(p[1]), 0); e.setSource(InputDevice.SOURCE_TOUCHSCREEN); y &= getUiAutomation().injectInputEvent(e, true); } return "" + y; }
+                // tools often look for a moment at what a key has done before they answer
+                case "key": { String[] p = w[1].split(" "); long t = SystemClock.uptimeMillis(); boolean y = true; for (int a = 0; a < 2; a++) y &= getUiAutomation().injectInputEvent(new KeyEvent(t, SystemClock.uptimeMillis(), a, Integer.parseInt(p[0]), 0), true); if (p.length > 1) SystemClock.sleep(Integer.parseInt(p[1])); return "" + y; }
+                case "write": { AccessibilityNodeInfo f = field(root()); Bundle b = new Bundle(); b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, w[1]); return "" + (f.performAction(AccessibilityNodeInfo.ACTION_FOCUS) | f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)); }
+                case "picture": { Bitmap b = getUiAutomation().takeScreenshot(); return b.getWidth() + "x" + b.getHeight(); }
+                case "much": { char[] a = new char[Integer.parseInt(w[1])]; java.util.Arrays.fill(a, 'x'); return new String(a); }
+                // files that nobody closes: this ends before it has done so
+                case "leave": for (int n = Integer.parseInt(w[1]); n > 0; n--) new FileInputStream(getContext().getPackageCodePath()); return "left";
+                case "fall": new Thread(() -> { throw new IllegalStateException("falls"); }).start(); return "falls";
+                default: return q;
+            }
+        } catch (Exception e) { return e.toString(); }
+    }
+    private AccessibilityNodeInfo root() { AccessibilityNodeInfo r = null; for (int i = 0; i < 30 && r == null; i++) { r = getUiAutomation().getRootInActiveWindow(); if (r == null) SystemClock.sleep(100); } return r; }
+    private static void all(AccessibilityNodeInfo n, java.util.function.Consumer<AccessibilityNodeInfo> c) { c.accept(n); for (int i = 0; i < n.getChildCount(); i++) { AccessibilityNodeInfo k = n.getChild(i); if (k != null) all(k, c); } }
+    private static AccessibilityNodeInfo field(AccessibilityNodeInfo n) { if (n.isEditable()) return n; for (int i = 0; i < n.getChildCount(); i++) { AccessibilityNodeInfo k = n.getChild(i), f = k == null ? null : field(k); if (f != null) return f; } return null; }
+}

@@ -3,6 +3,7 @@
 //! borders, macroblock data exists once) and can be interrupted: `work` decodes some
 //! macroblocks and returns, so that the one thread there is can also move the screen.
 //!
+pub mod enc;
 pub(crate) mod entropy;
 mod mb;
 mod pixels;
@@ -514,7 +515,6 @@ fn pps(b: &mut Bits, all: &[Option<Rc<Sps>>]) -> Option<(usize, Pps)> {
         if b.u(1) != 0 { let (x, y) = (s.l4, s.l8.0); lists(b, &mut l4, &mut l8, p.t8, if s.lists { Some((&x, &y)) } else { None })?; }
         p.cqp[1] = b.se();
     }
-    const V4: [[u16; 3]; 6] = [[10, 16, 13], [11, 18, 14], [13, 20, 16], [14, 23, 18], [16, 25, 20], [18, 29, 23]];
     const V8: [[u16; 6]; 6] = [[20, 18, 32, 19, 25, 24], [22, 19, 35, 21, 28, 26], [26, 23, 42, 24, 33, 31], [28, 25, 45, 26, 35, 33], [32, 28, 51, 30, 40, 38], [36, 32, 58, 34, 46, 43]];
     for m in 0..6 { for q in 0..6 { for k in 0..16 { let (y, x) = (k / 4, k % 4); p.ls4[m][q][k] = l4[m][k] as u16 * V4[q][if x % 2 == 0 && y % 2 == 0 { 0 } else if x % 2 == 1 && y % 2 == 1 { 1 } else { 2 }]; } } }
     for m in 0..2 { for q in 0..6 { for k in 0..64 { let (y, x) = (k / 8, k % 8); p.ls8.0[m][q][k] = l8[m][k] as u16 * V8[q][match (y % 4, x % 4) { (0, 0) => 0, (1 | 3, 1 | 3) => 1, (2, 2) => 2, (0, 1 | 3) | (1 | 3, 0) => 3, (0, 2) | (2, 0) => 4, _ => 5 }]; } } }

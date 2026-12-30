@@ -9,12 +9,14 @@ use crate::vm::{NRes, Nats, Thread, Trap, Vm, Wait};
 use std::collections::HashSet;
 
 /// What is there once in a process: only one of them runs Java code at a time, and finds here what belongs to it.
-const OWN: [(&str, &str); 13] = [
+const OWN: [(&str, &str); 15] = [
     ("Landroid/os/Looper;", "sMainLooper"), ("Landroid/app/ActivityThread;", "sCurrentActivityThread"), ("Landroid/app/ActivityThread;", "sMainThreadHandler"),
     ("Landroid/os/Handler;", "MAIN_THREAD_HANDLER"), ("Landroid/os/AsyncTask;", "sHandler"), ("Landroid/view/Choreographer;", "mMainInstance"), ("Ljava/lang/Thread;", "defaultUncaughtExceptionHandler"),
     ("Ljava/lang/Runtime;", "currentRuntime"),
     // the threads for work on the side: a browser ends those of its process and puts its own in the place
     ("Landroid/os/AsyncTask;", "THREAD_POOL_EXECUTOR"), ("Landroid/os/AsyncTask;", "SERIAL_EXECUTOR"), ("Landroid/os/AsyncTask;", "sDefaultExecutor"), ("Landroid/os/AsyncTask;", "sBackupExecutor"), ("Landroid/os/AsyncTask;", "sBackupExecutorQueue"),
+    // what its package says about the network: whether it may do without TLS, and which certificates count
+    ("Landroid/security/net/config/ApplicationConfig;", "sInstance"), ("Llibcore/net/NetworkSecurityPolicy;", "instance"),
 ];
 /// `pid`: the number of its process, which is that of its main thread; `kept`: what `OWN` holds while others go on; `space`: where the linker has its libraries (a64/jni.rs); `keys` and `vars`: the keys of its threads and its variables (a64/own.rs);
 /// `loader`: that of its classes. What is given back when it is over: `refs`, global references of its native code, and `asked`, memory as `proc::left` wants to know it
@@ -71,15 +73,26 @@ fn its(vm: &Vm, c: ClassId, loader: Ref) -> bool {
     while l != 0 && l != loader { l = vm.get_field(l, "parent") as Ref; }
     l != 0
 }
-/// What a realm leaves behind is not finalized, as on a phone, where nothing is there of it any more: that would lead into its native code.
-fn rest(vm: &mut Vm, n: u16) {
+/// Does this object have one of these files? Then it has none any more.
+fn shut(vm: &mut Vm, o: Ref, files: &[i32]) -> bool {
+    let (fd, l) = (vm.boot("Ljava/io/FileDescriptor;"), vm.heap.layouts[vm.heap.class_of(o) as usize]);
+    let (number, mut any) = (vm.field_off(fd, "descriptor"), false);
+    for i in 0..l.nrefs as usize {
+        let f = vm.heap.r32(o, unsafe { *l.refs.add(i) } as u32);
+        if f != 0 && vm.heap.class_of(f) == fd && files.contains(&(vm.heap.r32(f, number) as i32)) { vm.heap.w32(f, number, u32::MAX); any = true; }
+    }
+    any
+}
+/// What a realm leaves behind is not finalized, as on a phone, where nothing is there of it any more: that would lead into its native code. Nor is what the platform has made
+/// for it and has one of its `files`: they are closed now, and by the time of the finalizer somebody else has their numbers.
+fn rest(vm: &mut Vm, n: u16, files: &[i32]) {
     let (loader, c, nothing) = (vm.realms.all[n as usize].loader, vm.boot("Ljava/lang/ref/FinalizerReference;"), vm.heap.new_obj(vm.k.object));
     let head = vm.static_by_name(c, "head");
     let mut x = vm.static_get(head) as Ref;
     while x != 0 {
         let (o, dead) = (vm.heap.r32(x, vm.heap.referent_off), vm.get_field(x, "zombie") as Ref);
-        if o != 0 && its(vm, vm.heap.class_of(o), loader) { vm.heap.w32(x, vm.heap.referent_off, 0); }
-        if dead != 0 && its(vm, vm.heap.class_of(dead), loader) { vm.set_field(x, "zombie", nothing as u64); }
+        if o != 0 && (its(vm, vm.heap.class_of(o), loader) || shut(vm, o, files)) { vm.heap.w32(x, vm.heap.referent_off, 0); }
+        if dead != 0 && (its(vm, vm.heap.class_of(dead), loader) || shut(vm, dead, files)) { vm.set_field(x, "zombie", nothing as u64); }
         x = vm.get_field(x, "next") as Ref;
     }
 }
@@ -96,7 +109,7 @@ fn clean(vm: &mut Vm, n: u16) -> bool {
 /// The process of a realm ends: nobody in it goes on.
 pub fn end(vm: &mut Vm, n: u16) {
     if std::mem::replace(&mut vm.realms.all[n as usize].over, true) { return; }
-    rest(vm, n);
+    rest(vm, n, &[]);
     let (l, me) = (vm.threads.iter().flatten().filter(|t| t.realm == n).map(|t| t.id).collect::<Vec<_>>(), vm.t().id);
     for id in l {
         // (one that computes on another processor comes here for its next turn)
@@ -136,7 +149,10 @@ fn leave(vm: &mut Vm, id: u32) {
 fn over(vm: &mut Vm, n: u16) {
     if vm.realms.all[n as usize].gone || vm.threads.iter().flatten().any(|t| t.realm == n) { return; }
     vm.realms.all[n as usize].gone = true;
-    for fd in vm.ext.files.of(n) { let _ = crate::a64::proc::close(vm, fd); }
+    // (whoever had a last turn since `end` may have left something, too)
+    let files = vm.ext.files.of(n);
+    rest(vm, n, &files);
+    for fd in files { let _ = crate::a64::proc::close(vm, fd); }
     vm.proc().sigs.retain(|k, _| k >> 8 != n as u32);
     let k = vm.new_thread("realm");
     let (t, thread) = (vm.thread(k), vm.k.thread);

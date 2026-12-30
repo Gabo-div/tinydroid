@@ -116,6 +116,13 @@ class Device:
         def look(): self.last = self.out('logcat -d -v raw -s Dev'); return re.search(rx, self.last, re.M)
         return self.until(look, t)
     def hears(self, what, rx, t=12): m = self.heard(rx, t); self.ok(what, m, self.last); return m
+    @contextlib.contextmanager
+    def reads(self, name, *a):
+        """This command and what it has said so far"""
+        f = f'{self.dir}/{name}'
+        with open(f, 'wb') as o: p = subprocess.Popen([self.adb, '-s', self.name, *a], env=self.env, stdin=subprocess.DEVNULL, stdout=o, stderr=o)
+        try: yield p, lambda: open(f, encoding='utf-8', errors='replace').read().replace('\r\n', '\n')
+        finally: p.kill(); p.wait()
     def picture(self):
         """Width, height, and the colour of a point"""
         b = self.raw('exec-out', 'screencap').stdout; w, h = struct.unpack('<II', b[:8]); return w, h, lambda x, y: tuple(b[16 + (y * w + x) * 4:][:3])
@@ -280,6 +287,78 @@ def instrument(d):
     d.ok('tests that somebody else has signed, another way', 'I instrument: ' not in s and 'does not have a signature matching' in s and 'Dev: open' in s, s[-1500:])
     d.says('tests that are not there', 1, f'^INSTRUMENTATION_FAILED: {DEV}/{DEV}.None$|^android.util.AndroidException: INSTRUMENTATION_FAILED: {DEV}/{DEV}.None$', 'shell', f'am instrument -w {DEV}/.None')
 
+def beside(d):
+    """A helper that has nothing to show looks at the app in front, as tools for tests want it: that app stays there, and hears nothing of it"""
+    H = 'id.tinydroid.beside'; d.says('install a helper', 0, '^Success$', 'install', '-r', helper()); start = lambda o='': f'am instrument -w {o} {H}/.Helper'; CRASH = 'INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n'
+    def ask(q, name='beside.sock'):
+        """One question for one that serves"""
+        P = d.a('forward', 'tcp:0', f'localabstract:{name}')[1]
+        if not P.isdigit(): return P
+        try:
+            with socket.create_connection(('127.0.0.1', int(P)), 20) as s:
+                s.sendall(q.encode() + b'\n'); b = b''
+                while (x := s.recv(65536)): b += x
+                return b.decode()
+        except OSError as e: return repr(e)
+        finally: d.a('forward', '--remove', f'tcp:{P}')
+    @contextlib.contextmanager
+    def serves(o='', name='beside.sock'):
+        with d.reads(f'{name}{time.time()}', 'shell', start(f'-e socket {name} {o}')) as h:
+            d.ok('it says that it is there while it runs', d.until(lambda: 'INSTRUMENTATION_STATUS_CODE: 2\n' in h[1]()) and h[0].poll() is None, h[1]()); yield h
+    ends = lambda h, t=12: d.until(lambda: h[0].poll() is not None, t)
+    same = lambda what, n: d.eq(f'{what}: the app is still there', (d.out(f'pidof {DEV}'), len(re.findall(f'^open {DEV}$', d.out('logcat -d -v raw -s Dev'), re.M)), f'pressed {n}' in d.out('uiautomator dump /dev/tty')), ('4321', 1, True))
+    # whoever has brought it looks whether it is still the same: if not he brings it again, which would end the one that runs
+    at = d.out(f'pm path {H}'); d.like('it lies where every phone has it', r'\Apackage:/data/app/[^/]+/base\.apk\Z', at); d.says('and can be pulled from there', 0, '1 file pulled', 'pull', at[8:], f'{d.dir}/h.apk'); d.ok('the same as it came', open(f'{d.dir}/h.apk', 'rb').read() == open(helper(), 'rb').read())
+    # it looks once
+    d.out(f'am force-stop {DEV}'); d.front(HOME); d.like('the home screen, too', f'^INSTRUMENTATION_RESULT: saw={HOME}\\|.*\nINSTRUMENTATION_CODE: 7$', d.out(start())); d.out('logcat -c'); d.open(DEV); d.sh('input tap 200 200'); d.hears('the app in front', '^pressed 1$')
+    d.eq('it looks at the app in front', d.sh(start()), (0, f'INSTRUMENTATION_RESULT: saw={DEV}|Dev|PRESS|pressed 1\nINSTRUMENTATION_CODE: 7')); same('after that', 1); d.eq('nothing is left of it', d.sh(f'pidof {H}'), (1, ''))
+    b = d.raw('exec-out', f'am instrument -w -m {H}/.Helper').stdout; d.ok('the same as a protocol buffer', b[:1] == b'\x12' and f'saw'.encode() in b and DEV.encode() in b, b)
+    d.eq('many times', [d.out(start()).split('|')[-1] for _ in range(5)], ['pressed 1\nINSTRUMENTATION_CODE: 7'] * 5)
+    # it stays, and is asked
+    with serves('-e secret s3cr3t') as h:
+        d.eq('word for word', h[1](), 'INSTRUMENTATION_STATUS: ready=beside.sock\nINSTRUMENTATION_STATUS: secret=s3cr3t\nINSTRUMENTATION_STATUS_CODE: 2\n'); d.ok('nobody else hears that', 's3cr3t' not in d.out('logcat -d'), d.out('logcat -d | grep s3cr3t'))
+        d.eq('whoever comes from adb is the shell', ask('who'), '2000 2000'); p = d.out(f'pidof {H}'); d.ok('a process of its own', p.isdigit() and p != '4321', p); d.eq('and it knows that', ask('process'), f'{p} {H} {H} {H} Application'); d.like('ps', f'^u0_a85 +{p} .* {H}$', d.out('ps -A'))
+        d.eq('eyes', ask('tree'), f'{DEV}|Dev|PRESS|pressed 1'); d.eq('fingers', ask('tap 200 200'), 'true'); d.hears('and the app feels them', '^pressed 2$'); d.eq('it writes', ask('write a b'), 'true'); d.eq('and sees that', ask('tree'), f'{DEV}|Dev|PRESS|pressed 2|a b'); d.eq('a picture', ask('picture'), '720x1280'); d.eq('a lot to say', len(ask('much 700000')), 700000)
+        # another computer asks a lot meanwhile: everybody hears his own answers, and no others
+        two = lambda *a: subprocess.run([d.adb, *a], env=d.env | {'ANDROID_ADB_SERVER_PORT': str(d.port + 8001)}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60).stdout
+        two('connect', d.name); d.eq('somebody else', two('-s', d.name, 'shell', 'i=0; while [ $i -lt 99 ]; do am get-current-user; i=$((i+1)); done').split(), ['0'] * 99); two('kill-server'); d.ok('that was not for it', h[0].poll() is None and h[1]().count('\n') == 3, h[1]())
+        # another one of the same name takes its place
+        with serves() as i:
+            d.ok('the one before has ended', ends(h), h[1]()); d.ok('and that is said', h[1]().endswith(CRASH), h[1]()); d.eq('the new one answers', ask('who'), '2000 2000'); same('a new one', 2)
+            ask('quit'); d.ok('it ends by itself', ends(i) and i[0].returncode == 0 and i[1]().endswith('INSTRUMENTATION_RESULT: said=goodbye\nINSTRUMENTATION_CODE: 3\n'), i[1]()); same('at the end', 2)
+    with serves() as h: d.says('am force-stop', 0, r'\A\Z', 'shell', f'am force-stop {H}'); d.eq('it is gone at once', d.sh(f'pidof {H}'), (1, '')); d.ok('and that is said, too', ends(h) and h[1]().endswith(CRASH), h[1]()); same('force-stop', 2)
+    with serves() as h: ask('fall'); d.ok('it falls alone', ends(h) and h[1]().endswith(CRASH), h[1]()); same('a fall', 2)
+    d.says('without -w nobody waits', 0, r'\A\Z', 'shell', f'am instrument -e socket later.sock {H}/.Helper'); d.eq('and it is there', d.until(lambda: re.fullmatch('2000 2000', ask('who', 'later.sock'))) is not None, True); same('without -w', 2); d.out(f'am force-stop {H}')
+    # what a process has only once belongs to the app: this one may not do without TLS, the app may. And it sees how views are called, as every tool for tests does without asking for that
+    d.out(f'pm revoke {DEV} android.permission.READ_CONTACTS')
+    with serves():
+        d.out(f'am start -n {DEV}/id.tinydroid.dev.Main --es do get --es url http://127.0.0.1:9/'); d.hears('the rules of the app for the network', '^get: java.net.ConnectException'); d.ok('the names of its views', 'android:id/content' in ask('ids').split(), ask('ids'))
+        d.out(f'am start -n {DEV}/id.tinydroid.dev.Main --es do ask'); d.ok('the buttons of a question', d.until(lambda: {'android:id/message', 'android:id/button1', 'android:id/button2'} <= set(ask('ids').split())), ask('ids')); d.eq('it presses one', ask('press android:id/button1'), 'true'); d.hears('and the app hears the answer', '^allowed true$')
+    # what one has left open is closed when it ends, and not once more when somebody else has its number
+    with serves(): d.eq('files that it leaves open', ask('leave 200'), 'left'); d.out(f'am force-stop {H}')
+    d.out(f'am start -n {DEV}/id.tinydroid.dev.Main --es do hold'); d.hears('those of the app stay open', '^held 300$'); s = d.out('logcat -d -s System'); d.ok('and no finalizer falls over that', 'finalizer' not in s, s)
+    # keys do what they do on a phone, also those that end all this, home and back on the last page: whoever has pressed one hears that before
+    for k in (3, 4, 4, 4):
+        with serves() as h: d.eq(f'key {k}', ask(f'key {k}'), 'true'); d.ok(f'key {k}: the home screen', d.front(HOME), d.out('dumpsys window | grep mCurrentFocus')); d.ok(f'key {k}: it ends with the process', ends(h), h[1]())
+        d.open(DEV)
+    # a page for the screen goes along to the next process, and the device draws until the answer is there
+    d.p.terminate(); d.p.wait(); d.go('--serve', str(d.port + 1))
+    for n, look in (('nobody looks', contextlib.nullcontext), ('somebody looks', lambda: Look(d))):
+        d.open(DEV)
+        with look() as l, serves() as h:
+            if l: l.same('the page shows the app')
+            d.eq(f'a page, and {n}: a button, and home', (ask('tap 200 200'), ask('key 3 150')), ('true', 'true')); d.ok(f'{n}: the home screen', d.front(HOME), d.out('dumpsys window | grep mCurrentFocus')); d.ok(f'{n}: it ends with the process', ends(h), h[1]())
+            if l: l.same('and then the home screen')
+    with d.away(): pass
+    # another app comes, and with it another process
+    d.open(DEV)
+    with serves() as h: d.open(REL); d.ok('it ends with the process', ends(h), h[1]())
+    d.eq('and still lies in the same place', d.out(f'pm path {H}'), at); d.eq('all of it', d.out(f'wc -c < {at[8:]}'), str(os.path.getsize(helper())))
+    # an app as people get it: the helper runs, but has neither eyes nor hands
+    no = 'java.lang.SecurityException: ' + NOT.replace('\\', '')[:-1]
+    with serves(): d.eq('released: no eyes', ask('tree'), no); d.eq('released: no fingers', ask('tap 200 200'), no); s = d.out('logcat -d -v raw -s Dev'); d.ok('released: it has felt nothing', 'pressed' not in s, s)
+    d.a('uninstall', H); d.says('one that is gone', 1, 'INSTRUMENTATION_FAILED', 'shell', start())
+
 def shell(d):
     """An ordinary shell: what it sees of apps and of the system, and `run-as`"""
     no = lambda what, c: d.says(f'closed: {what}', 1, 'Permission denied', 'shell', c)
@@ -408,13 +487,7 @@ def network(d):
 
 def streams(d):
     """`adb logcat` that was there before the app goes on in the process of the app, and what Flutter does with that"""
-    @contextlib.contextmanager
-    def reads(name, *a):
-        """This command and what it has said so far"""
-        f = f'{d.dir}/{name}'
-        with open(f, 'wb') as o: p = subprocess.Popen([d.adb, '-s', d.name, *a], env=d.env, stdin=subprocess.DEVNULL, stdout=o, stderr=o)
-        try: yield p, lambda: open(f, encoding='utf-8', errors='replace').read().replace('\r\n', '\n')
-        finally: p.kill(); p.wait()
+    reads = d.reads
     def sees(what, r, rx, many=1): d.ok(what, d.until(lambda: len(re.findall(rx, r[1](), re.M)) == many) and r[0].poll() is None, f'exit code {r[0].poll()}\n{r[1]()[-1200:]}')
     d.out(f'am force-stop {DEV}'); d.front(HOME); d.out('logcat -c; log -t Dev old')
     with reads('plain', 'logcat', '-s', 'Dev:V') as plain, reads('flutter', 'shell', '-x', 'logcat', '-v', 'time', '-T', "'01-01 00:00:00.000'") as flutter, reads('tail', 'logcat', '-v', 'raw', '-T', '1', '-s', 'Dev') as tail, reads('some', 'logcat', '-v', 'raw', '-m', '4', '-s', 'Dev') as some, reads('grep', 'shell', 'logcat -v raw -s Dev | cat') as piped:
@@ -471,7 +544,246 @@ def tools(d):
     r = subprocess.run(['bash', f'{HERE}/tests/split/build.sh', f'{d.dir}/parts'], capture_output=True, text=True); S = f'{d.dir}/parts/'; d.says('install-multiple', 0, '^Success$', 'install-multiple', *(S + x for x in ('base.apk', 'config.arm64_v8a.apk', 'config.in.apk'))); d.says('one more part', 0, '^Success$', 'install-multiple', '-p', 'id.tinydroid.split', S + 'feature.apk'); d.eq('all of them are there', len(d.out('pm path id.tinydroid.split').split('\n')), 4)
     d.says('uninstall', 0, r'\ASuccess\Z', 'uninstall', 'id.tinydroid.split'); d.says('uninstall again', 1, '^Failure \\[DELETE_FAILED_INTERNAL_ERROR\\]$', 'uninstall', 'id.tinydroid.split')
 
-PARTS = (quiet, hands, scripts, instrument, shell, installer, pictures, network, streams, tools)
+def looks(d):
+    """What somebody chooses for the device from outside, as the buttons of a panel do it: dark or light, how large letters are, how it is held; what he copies, and which apps there are"""
+    def app(p=DEV): d.sh(f'logcat -c; am start -n {p}/id.tinydroid.dev.Main --es do looks'); m = d.heard('^looks (.*)$'); return m and m[1]
+    d.open(DEV); d.eq('as it comes', app(), 'light light 1.0 28.0 upright'); d.eq('nobody has asked for the dark', d.sh('cmd uimode night'), (0, 'Night mode: no'))
+    # it is so at once, and for the next app
+    d.eq('dark', d.sh('cmd uimode night yes'), (0, 'Night mode: yes')); d.eq('the app is dark', app(), 'dark dark 1.0 28.0 upright'); d.like('the device says it', ' night ', d.out('am get-config'))
+    d.open(REL); d.eq('and the next app', app(REL), 'dark dark 1.0 28.0 upright'); d.eq('light', d.sh('cmd uimode night no'), (0, 'Night mode: no')); d.eq('it is light again', app(REL), 'light light 1.0 28.0 upright')
+    for x in ('maybe', 'auto'): d.says(f'the night cannot be "{x}"', 255, "^Error: mode must be 'yes' or 'no'", 'shell', f'cmd uimode night {x}')
+    d.sh('settings put system font_scale 1.3'); d.eq('larger letters', app(REL), 'light light 1.3 36.0 upright'); d.open(DEV); d.eq('in the next app, too', app(), 'light light 1.3 36.0 upright')
+    for x in ('put system font_scale much', 'put system font_scale -1', 'delete system font_scale'): d.sh('settings put system font_scale 1.3; settings ' + x); d.eq(f'{x}: as they were', app(), 'light light 1.0 28.0 upright')
+    d.sh('settings put system font_scale 1.0')
+    # whoever turns it, the settings and the display say the same
+    held = lambda: (d.out('settings get system user_rotation'), re.findall('mCurrentOrientation=(.)', d.out('dumpsys display')))
+    d.sh('cmd window user-rotation lock 1'); d.eq('lying', app(), 'light light 1.0 28.0 lying'); d.eq('and everybody knows it', held(), ('1', ['1']))
+    d.sh('settings put system accelerometer_rotation 0; settings put system user_rotation 0'); d.eq('upright again, by the settings', app(), 'light light 1.0 28.0 upright'); d.eq('and that, too', held(), ('0', ['0']))
+    d.eq('it stays on', (d.sh('svc power stayon true'), d.out('settings get global stay_on_while_plugged_in'), d.sh('svc power stayon false'), d.out('settings get global stay_on_while_plugged_in')), ((0, ''), '7', (0, ''), '0'))
+    # what is copied is for whoever sees the app: not for a program that is before one that people have
+    d.eq('copied', (d.sh("cmd clipboard set text 'a\u00f1  b'"), d.sh('cmd clipboard get text')), ((0, ''), (0, 'a\u00f1  b'))); d.sh('input tap 200 540; input keyevent 279'); d.ok('and pasted', d.until(lambda: 'text="a\u00f1  b"' in d.out('uiautomator dump /dev/tty')), d.out('uiautomator dump /dev/tty'))
+    d.open(REL)
+    for x in ('get text', 'set text c'): d.says(f'released: clipboard {x}', 1, '^clipboard: ' + NOT, 'shell', f'cmd clipboard {x}')
+    d.open(DEV); d.eq('it was not changed', d.out('cmd clipboard get text'), 'a\u00f1  b'); d.eq('an empty one', (d.sh("cmd clipboard set text ''"), d.sh('cmd clipboard get text')), ((0, ''), (0, '')))
+    # every app that can be opened
+    q = 'cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER'; s = d.out(q); l = re.findall(r'^    (\S+)/\S+$', s, re.M); one = '    priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n    '
+    d.ok('the apps', {DEV, REL} <= set(l) and HOME not in l and len(set(l)) == len(l) and s.startswith(f'{len(l)} activities found:\n  Activity #0:\n{one}'), s); d.eq('one of them', d.out(f'{q} -p {DEV}'), f'1 activities found:\n  Activity #0:\n{one}{DEV}/.Main'); d.eq('only its name', d.out(q.replace('--brief', '--components') + f' {DEV}'), f'{DEV}/.Main'); d.eq('none', d.sh(f'{q} -p no.such'), (0, 'No activities found'))
+    d.eq('who runs, without a headline', (d.out('ps -A -o pid=,name='), d.out('ps -A -o pid,name').split('\n')[0]), (f'4321 {DEV}', 'PID NAME'))
+
+class Look:
+    """Somebody who has the page of --serve open"""
+    def __init__(self, d):
+        self.d, self.size, self.over, self.why = d, None, None, None; self.s = socket.create_connection(('127.0.0.1', d.port + 1), 20); at, b = f'localhost:{d.port + 1}', b''
+        self.s.sendall(f'GET /ws HTTP/1.1\r\nHost: {at}\r\nOrigin: http://{at}\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n\r\n'.encode())
+        while not b.endswith(b'\r\n\r\n'): b += self.exactly(1)
+        self.s.settimeout(None); threading.Thread(target=self.read, daemon=True).start()
+    def __enter__(self): return self
+    def __exit__(self, *a): self.s.close()
+    def exactly(self, n):
+        b = b''
+        while len(b) < n:
+            x = self.s.recv(n - len(b))
+            if not x: raise EOFError
+            b += x
+        return b
+    def read(self):
+        """A picture comes in pieces, and the last one has the bit 0x80. The next one comes when this one has been seen"""
+        b = b''
+        try:
+            while True:
+                k, n = self.exactly(2); x = self.exactly(n if n < 126 else int.from_bytes(self.exactly(2 if n == 126 else 8), 'big'))
+                if k == 0x81: continue
+                assert k & 0x7f in (0, 2), f'{k:02x} begins no message'; b += x
+                if k & 0x80: self.picture(b); b = b''; self.s.sendall(b'\x81\x82\0\0\0\0ok')
+        except (EOFError, OSError, AssertionError) as e: self.over = repr(e)
+    def picture(self, b):
+        """How large the screen is, which part of it this is, and runs of equal pixels and of others"""
+        W, H, l, t, w, h = struct.unpack('<6H', b[:12]); at, o = 12, bytearray()
+        while at < len(b):
+            n = int.from_bytes(b[at:at + 4], 'little'); at += 4
+            if n >> 31: n = (n & 0x7fffffff) * 4; o += b[at:at + n]; at += n
+            else: o += b[at:at + 4] * n; at += 4
+        assert len(o) == w * h * 4, f'{len(o)} bytes for {w}x{h}'
+        if self.size != (W, H): self.size, self.dots = (W, H), bytearray(W * H * 4)
+        for y in range(h): i = ((t + y) * W + l) * 4; self.dots[i:i + w * 4] = o[y * w * 4:][:w * 4]
+    def same(self, what):
+        """It shows what a screenshot shows (but for the bar at the top, which changes every second)"""
+        def look():
+            w, h, at = self.d.picture()
+            if self.size != (w, h): self.why = self.size, (w, h); return False
+            n = sum(max(abs(a - b) for a, b in zip(self.dots[(y * w + x) * 4:][:3], at(x, y))) > 8 for y in range(80, h, 37) for x in range(5, w, 31)); self.why = f'{n} points are something else'; return n == 0
+        self.d.ok(what, self.d.until(look, 8) and not self.over, (self.why, self.over))
+
+class Film:
+    """The other end of a server of scrcpy 4.0, as the device panel of T3 Code speaks to it (serve-emu)"""
+    COUNT = 0
+    def __init__(self, d, more='', video=True, control=True, meta=True):
+        Film.COUNT += 1; self.d, self.id, self.all, self.over = d, f'{0x1a2b3c00 + Film.COUNT:08x}', [], None
+        self.port = int(d.a('forward', 'tcp:0', f'localabstract:scrcpy_{self.id}')[1]); d.sh('mkdir -p /data/local/tmp; echo no jar > /data/local/tmp/film.jar'); self.out = f'{d.dir}/film-{self.id}'
+        with open(self.out, 'wb') as o: self.p = subprocess.Popen([d.adb, '-s', d.name, 'shell', f'CLASSPATH=/data/local/tmp/film.jar app_process / com.genymobile.scrcpy.Server 4.0 scid={self.id} log_level=info audio=false tunnel_forward=true max_size=1280 max_fps=60 video_codec_options=i-frame-interval=10 clipboard_autosync=false {more}'], env=d.env, stdin=subprocess.DEVNULL, stdout=o, stderr=o)
+        self.there = d.until(lambda: f'@scrcpy_{self.id}' in d.out('cat /proc/net/unix') or self.p.poll() is not None, 10) and self.p.poll() is None
+        self.v = self.c = None
+        if not self.there: return
+        if video: self.v = socket.create_connection(('127.0.0.1', self.port), 20)
+        if control: self.c = socket.create_connection(('127.0.0.1', self.port), 20)
+        if video and meta:
+            h = self.exactly(81); self.head = (h[0], h[1:65].rstrip(b'\0').decode(), h[65:69], *struct.unpack('>III', h[69:])); self.size = self.head[-2:]
+            threading.Thread(target=self.read, daemon=True).start()
+    def __enter__(self): return self
+    def __exit__(self, *a):
+        for s in (self.v, self.c):
+            if s: s.close()
+        self.p.kill(); self.p.wait(); self.d.a('forward', '--remove', f'tcp:{self.port}')
+    def exactly(self, n):
+        b = b''
+        while len(b) < n:
+            x = self.v.recv(n - len(b))
+            if not x: raise EOFError
+            b += x
+        return b
+    def read(self):
+        """(when, what, microseconds, bytes) of every packet"""
+        self.v.settimeout(None)
+        try:
+            while True:
+                h = self.exactly(12); a, n = struct.unpack('>QI', h)
+                if a >> 63: self.size = struct.unpack('>II', h[4:]); self.all.append((time.time(), 'session', 0, self.size)); continue
+                self.all.append((time.time(), 'config' if a >> 62 & 1 else 'key' if a >> 61 & 1 else 'delta', a & (1 << 61) - 1, self.exactly(n)))
+        except (EOFError, OSError) as e: self.over = repr(e)
+    def kinds(self, since=0): return [x[1] for x in self.all[since:]]
+    def tell(self, *m): self.c.sendall(b''.join(m))
+    def finger(self, action, x, y, who=2 ** 64 - 2): self.tell(struct.pack('>BBQIIHHHII', 2, action, who, x, y, *self.size, 0 if action == 1 else 0xffff, 0, 0))
+    def tap(self, x, y): self.finger(0, x, y); self.finger(1, x, y)
+    def key(self, k): self.tell(*(struct.pack('>BBIII', 0, a, k, 0, 0) for a in (0, 1)))
+    def shows(self):
+        """Width and height of what a decoder has now, and the brightness of a point"""
+        l = list(self.all); at = max((i for i, x in enumerate(l) if x[1] == 'config'), default=None)
+        if at is None: return 0, 0, None
+        f, (w, h) = f'{self.d.dir}/film-{self.id}.h264', self.size; open(f, 'wb').write(b''.join(x[3] for x in l[at:] if x[1] != 'session'))
+        r = subprocess.run([decoder(), f, f + '.yuv'], capture_output=True, text=True); b = open(f + '.yuv', 'rb').read() if os.path.exists(f + '.yuv') else b''; n = w * h * 3 // 2; os.path.exists(f + '.yuv') and os.remove(f + '.yuv')
+        if len(b) < n or len(b) % n or r.returncode or ' 0 broken' not in r.stdout: self.d.ok('it can be decoded', False, (r.returncode, r.stdout[-300:], r.stderr[-300:], len(b), n)); return 0, 0, None
+        return w, h, lambda x, y: b[len(b) - n + y * w + x]
+    def same(self, what, by=1, off=0, was=None):
+        """The film shows what a screenshot shows, or this one from before: that many times smaller, and so far from the top"""
+        def look():
+            w, h, at = self.shows(); sw, sh, dot = was or self.d.picture(); h -= 2 * off
+            if not at or abs(sw / by - w) > 1 or abs(sh / by - h) > 1: self.why = (w, h, sw, sh); return False
+            v, part = [], lambda k: range(int(k * by), max(int((k + 1) * by), int(k * by) + 1))
+            for y in range(4, h - 4, 19):
+                for x in range(4, w - 4, 17): r, g, b = (sum(c) / len(c) for c in zip(*(dot(i, j) for i in part(x) for j in part(y)))); v.append(abs(16 + (.2126 * r + .7152 * g + .0722 * b) * 219 / 255 - at(x, y + off)))
+            self.why = f'on the average {sum(v) / len(v):.2f} away, {sum(e > 24 for e in v)} of {len(v)} points are something else'; return sum(v) / len(v) < 2.5 and sum(e > 24 for e in v) * 50 < len(v)
+        self.d.ok(what, self.d.until(look, 8), (self.why, self.kinds()[-9:], self.over))
+def film(d):
+    """Somebody films the screen and holds a finger on the picture"""
+    d.open(DEV); d.sh('logcat -c'); wait = lambda f, t=5: d.until(f, t)
+    with Film(d) as f:
+        if not d.ok('the server is there', f.there, open(f.out).read()): return
+        d.eq('what it says first', f.head, (0, d.out('getprop ro.product.model'), b'h264', 0x80000000, 720, 1280)); d.ok('parameters, and a picture that needs none before it', wait(lambda: f.kinds()[:2] == ['config', 'key']), f.kinds())
+        d.eq('its file is not left behind', d.sh('test -e /data/local/tmp/film.jar'), (1, ''))
+        d.like('for every browser', '^0000000167 ?42e0', f.all[0][3].hex()); d.ok('nobody else can call', f'@scrcpy_{f.id}' not in d.out('cat /proc/net/unix')); f.same('the app')
+        # nothing happens, and somebody still wants to know that it is not over
+        time.sleep(1); n = len(f.all); time.sleep(5); l = f.all[n:]; d.ok('a screen that stands still costs nothing', 2 <= len(l) and sum(len(x[3]) for x in l) < 4000 and 'key' not in f.kinds(n), [(x[1], len(x[3])) for x in l]); d.ok('and it is told no more often than that (the bar at the top changes every second)', len(l) < 12, len(l))
+        n = len(f.all); f.tell(b'\x11'); d.ok('a new beginning', wait(lambda: f.kinds(n)[:1] == ['config'] and 'key' in f.kinds(n)[1:3], 2), f.kinds(n)); f.same('and the same picture')
+        t = [x[2] for x in f.all if x[1] in ('key', 'delta')]; d.ok('time goes on', t == sorted(t) and t[-1] - t[0] > 4e6, t)
+        # hands
+        n = len(f.all); t = time.time(); f.tap(200, 200); d.hears('a finger', '^pressed 1$'); d.ok('one sees that', wait(lambda: len(f.all) > n and max(len(x[3]) for x in f.all[n:]) > 100), f.kinds(n)); f.same('and what has come of it')
+        f.finger(0, 200, 200); f.finger(0, 300, 200, 7); f.finger(1, 300, 200, 7); f.finger(1, 200, 200); d.hears('a second finger is not the first one', '^pressed 2$'); d.sh('sleep .3'); d.ok('and is nothing by itself', not d.heard('^pressed 3$', .5), d.last)
+        f.tap(200, 540); w = 'a\u00e9 b'.encode(); f.tell(b'\x01' + struct.pack('>I', len(w)) + w); d.ok('text', wait(lambda: 'text="a\u00e9 b"' in d.out('uiautomator dump /dev/tty')), d.out('uiautomator dump /dev/tty')); f.key(67); d.ok('a key', wait(lambda: 'text="a\u00e9 "' in d.out('uiautomator dump /dev/tty')), d.out('uiautomator dump /dev/tty')); f.same('what was written')
+        # the device goes over to another app, and with it the film
+        n = len(f.all); f.finger(0, 200, 200); d.open(REL); f.finger(1, 200, 200); d.ok('another app: the film goes on', wait(lambda: 'key' in f.kinds(n), 12) and not f.over and f.p.poll() is None, (f.kinds(n), f.over, open(f.out).read())); f.same('and shows that one'); d.ok('it has the size that it had', 'session' not in f.kinds(), f.kinds(n))
+        t = [x[2] for x in f.all if x[1] in ('key', 'delta')]; d.ok('time goes on there, too', t == sorted(t), t[-9:])
+        f.tap(200, 200); f.key(4); d.ok('released: nobody presses a button', not d.heard('^pressed', 1) and d.out(f'pidof {REL}') == '4321', d.last)
+        # windows that nobody may take a picture of
+        n = len(f.all); d.open(DEV, cls='id.tinydroid.dev.Main\\$Secret'); wait(lambda: 'key' in f.kinds(n), 12); d.ok('a secret window is black', wait(lambda: (lambda at: at and {at(360, 640), at(100, 1200), at(700, 400)} == {16})(f.shows()[2])), (f.kinds(n), f.over)); f.key(4); d.ok('it is not secret any more', wait(lambda: (lambda at: at and at(360, 640) > 40)(f.shows()[2])), f.kinds(n))
+        # it is turned
+        d.open(DEV); n = len(f.all); d.sh('wm set-user-rotation lock 1'); d.ok('turned: a picture of another size', wait(lambda: 'session' in f.kinds(n) and f.size == (1280, 720)), (f.kinds(n), f.size)); d.ok('and it begins anew', wait(lambda: (lambda k: k[k.index('session') + 1:][:2] == ['config', 'key'])(f.kinds(n))), f.kinds(n)); f.same('the app, lying')
+        d.sh('logcat -c'); f.tap(200, 200); d.hears('a finger there', '^pressed'); d.sh('wm set-user-rotation lock 0'); d.ok('and back', wait(lambda: f.size == (720, 1280)), f.size); f.same('the app, standing')
+        # two at a time, and one that is smaller
+        with Film(d, 'max_size=640', control=False) as g:
+            d.ok('another one', g.there and g.head[-2:] == (360, 640), g.there and g.head); g.same('half as large', 2); f.same('and the first one')
+        with Film(d, 'video=false send_dummy_byte=false send_device_meta=false send_stream_meta=false send_frame_meta=false', video=False) as g:
+            g.size = (360, 640); d.sh('logcat -c'); g.tap(200, 200); d.hears('one without a picture: the dots are those of the screen', '^pressed'); g.c.settimeout(.3)
+            try: r = g.c.recv(9)
+            except socket.timeout: r = 'nothing'
+            d.eq('that says nothing', r, 'nothing')
+        with Film(d, 'raw_stream=true control=false cleanup=false', control=False, meta=False) as g: d.like('nothing but the stream', '^00000001 ?67', g.exactly(9).hex()); d.eq('and this file stays', d.out('cat /data/local/tmp/film.jar'), 'no jar')
+        f.v.close(); f.c.close(); d.ok('it ends with its connections', d.until(lambda: f.p.poll() is not None, 5) and f.p.returncode == 0, (f.p.poll(), open(f.out).read()))
+    # there is a page for the screen, and nobody looks at it: what that has not seen is nothing new for a film
+    d.p.terminate(); d.p.wait(); d.go('--serve', str(d.port + 1))
+    with Film(d) as f:
+        d.ok('a page that nobody looks at: there is a film', f.there and wait(lambda: 'key' in f.kinds()), f.kinds()); time.sleep(2); n = len(f.all); time.sleep(5); d.ok('and nothing new when nothing happens', len(f.all) - n < 12, len(f.all) - n); n = len(f.all); d.open(DEV); d.ok('but it goes on', wait(lambda: 'key' in f.kinds(n), 12), f.kinds(n)); f.same('and shows the app')
+    with d.away(): pass
+    d.says('another version', 1, r'server version \(4.0\) does not match the client \(3.3\)', 'shell', 'CLASSPATH=/data/local/tmp/film.jar app_process / com.genymobile.scrcpy.Server 3.3 tunnel_forward=true audio=false')
+    d.says('another program', 1, 'app_process: ', 'shell', 'CLASSPATH=/data/local/tmp/film.jar app_process / some.other.Main')
+def aside(d):
+    """What a shell lets go on beside itself (`&`): it has a number, for whoever wants to know of it later, and goes on when the shell is over"""
+    d.open(DEV); there = lambda n: d.sh(f'test -d /proc/{n}'); t = time.time(); n = d.out('sleep 60 >/dev/null 2>&1 & echo $!'); d.ok('nobody waits for it', n.isdigit() and time.time() - t < 9, (n, time.time() - t)); d.eq('it is there', there(n), (0, ''))
+    d.eq('under its name', d.out(f"tr '\\0' ' ' < /proc/{n}/cmdline; echo; cat /proc/{n}/comm; ps -A -o pid=,user=,name= | grep {n}; pidof sleep; kill -0 {n} && echo yes"), f'sleep 60 \nsleep\n{n} shell sleep\n{n}\nyes')
+    a = d.out(f'cat /proc/{n}/stat').rsplit(')', 1)[-1].split(); up = float(d.out('cat /proc/uptime').split()[0]); d.ok('and since when', len(a) == 50 and a[0] == 'S' and 0 <= up - int(a[19]) / 100 < 30, (a, up)); d.ok('in the list of all', n in d.out('ls /proc').split(), d.out('ls /proc'))
+    d.eq('not for an app', d.sh(f'run-as {DEV} test -d /proc/{n}'), (1, '')); d.eq('told to go', d.sh(f'kill {n}'), (0, '')); d.eq('it has gone', there(n), (1, '')); d.says('nobody is there any more', 1, 'No such process', 'shell', f'kill {n}')
+    # whoever may still say something to the shell keeps it open, as on a phone
+    d.eq('beside each other', d.out('(sleep 1; echo later) & echo now'), 'now\nlater'); d.eq('somebody waits for all of them', d.out('(sleep 1; echo a) & (sleep .3; echo b) & wait; echo c'), 'b\na\nc')
+    d.eq('and whoever reads from it', d.out('{ (sleep .3; echo b) & echo a; } | cat; x=$( (sleep .3; echo d) & echo c); echo $x'), 'a\nb\nc d')
+    d.eq('for one, and how it ended', d.out('(exit 3) & wait $!; echo $?; sleep 60 & kill $!; wait $!; echo $?; wait 1; echo $?'), '3\n143\n127'); d.eq('it has no input', d.a('shell', 'cat & wait; echo b', input=b'a\n'), (0, 'b'))
+    d.eq('two have two numbers', len(set(d.out('sleep 1 & echo $!; sleep 1 & echo $!').split())), 2); d.eq('in the name of an app', d.out(f"run-as {DEV} sh -c '(id -u; echo a > files/aside) & wait; cat files/aside'"), '10085\na')
+    d.eq('it is done some time', (d.sh('(sleep 1; echo a > /data/local/tmp/aside) >/dev/null 2>&1 &'), d.until(lambda: d.out('cat /data/local/tmp/aside 2>/dev/null') == 'a', 5), d.sh('rm /data/local/tmp/aside')), ((0, ''), True, (0, '')))
+
+class Shot(Film):
+    """What screenrecord has made: a file with the pictures of a film"""
+    def __init__(self, d, name, until=1e9):
+        self.d, self.id, self.over = d, os.path.basename(name), None; f = f'{d.dir}/{self.id}'; d.a('pull', name, f); b = open(f, 'rb').read()
+        def boxes(b):
+            while b:
+                n = int.from_bytes(b[:4], 'big'); assert 8 <= n <= len(b), (n, len(b)); yield b[4:8].decode(), b[8:n]; b = b[n:]
+        def inside(b, *way):
+            for k in way: b = dict(boxes(b))[k]
+            return b
+        def table(k, skip): t = inside(st, k); return list(struct.unpack(f'>{len(t) // 4}I', t))[skip:]
+        self.order = [k for k, _ in boxes(b)]; md = inside(b, 'moov', 'trak', 'mdia'); st = inside(md, 'minf', 'stbl'); _, _, _, scale, long = struct.unpack('>5I', inside(md, 'mdhd')[:20]); self.long = long / scale
+        a = inside(st, 'stsd')[8:]; a = dict(boxes(a))['avc1']; self.size = struct.unpack('>HH', a[24:28]); c = inside(a[78:], 'avcC'); n = c[7] + c[6] * 256; self.all = [(0, 'config', 0, b'\0\0\0\1' + c[8:8 + n] + b'\0\0\0\1' + c[8 + n + 3:])]
+        long, sizes, keys, at = table('stts', 2), table('stsz', 3), table('stss', 2), table('stco', 2)[0]; long = [x for k, x in zip(long[::2], long[1::2]) for _ in range(k)]; self.sums = (len(long) == len(sizes) and sum(long) / scale == self.long and at + sum(sizes) + 4 == b.rindex(b'moov'))
+        t = 0
+        for i, (n, x) in enumerate(zip(sizes, long)):
+            if t / scale > until: break
+            p, o = b[at:at + n], b''
+            while p: k = int.from_bytes(p[:4], 'big'); o += b'\0\0\0\1' + p[4:4 + k]; p = p[4 + k:]
+            self.all.append((0, 'key' if i + 1 in keys else 'delta', t * 10 ** 6 // scale, o)); at += n; t += x
+def record(d):
+    """screenrecord: the screen in a file, for whoever works with the device from outside (as agent-device does it)"""
+    f, g = '/sdcard/film.mp4', '/sdcard/other.mp4'; gone = lambda n: d.until(lambda: d.sh(f'test -d /proc/{n}') == (1, ''), 5); size = lambda f: int(d.out(f'stat -c %s {f} 2>/dev/null') or 0)
+    def begins(more='', f=f): return d.out(f'screenrecord {more} {f} >/dev/null 2>{f}.err & echo pid:$!').removeprefix('pid:')
+    def ends(what, *n):
+        for x in n: d.eq(f'{what}: told to stop', d.sh(f'kill -2 {x}'), (0, ''))
+        d.ok(f'{what}: it has stopped', all(gone(x) for x in n), d.out('ps -A')); d.eq(f'{what}: no complaints', d.out(f'cat {f}.err'), '')
+    d.open(DEV); d.sh(f'rm -f {f} {g}'); t = time.time(); n = begins('--bit-rate 8000000')
+    if not d.ok('it goes on by itself', n.isdigit() and time.time() - t < 9, n): return
+    d.ok('there is something at once', d.until(lambda: size(f), 1), d.out(f'cat {f}.err')); who = lambda: (d.out(f"tr '\\0' '\\n' < /proc/{n}/cmdline"), d.out(f'cat /proc/{n}/stat').rsplit(')', 1)[-1].split()[19:20], d.out('ps -A -o pid=,name= | grep screenrecord')); was = who(); d.eq('who it is', was[::2], (f'screenrecord\n--bit-rate\n8000000\n{f}', f'{n} screenrecord'))
+    d.sh('input tap 200 200; sleep 1'); before, at = d.picture(), time.time() - t; time.sleep(1); d.open(REL); d.eq('another app: it is still the same one', who(), was); time.sleep(2); ends('a film', n); long = time.time() - t
+    s = Shot(d, f); d.eq('a file that everybody knows', (s.order, s.size, s.sums, s.kinds()[:2]), (['ftyp', 'mdat', 'moov'], (720, 1280), True, ['config', 'key'])); d.ok('as long as it took', long - 4 < s.long < long + 1, (s.long, long)); s.same('it shows what there is at the end')
+    p = Shot(d, f, at); d.ok('there are more pictures than that', 2 < len(p.all) < len(s.all), (len(p.all), len(s.all))); p.same('and what there was before', was=before)
+    # the device is turned: the film is as large as it was
+    d.open(DEV); n = begins(); time.sleep(1); d.sh('wm set-user-rotation lock 1'); time.sleep(2); ends('turned', n); s = Shot(d, f); d.eq('turned: its size', s.size, (720, 1280)); s.same('turned: all of the screen, smaller', 1280 / 720, 438); w, h, at = s.shows(); d.ok('turned: nothing beside it', at and {at(x, y) for x in (3, 360, 716) for y in (3, 430, 850, 1276)} == {16}, at and [at(360, y) for y in range(424, 450)]); d.sh('wm set-user-rotation lock 0')
+    # two at a time, and one that is smaller
+    n = begins(), begins('--size=360x640', g); d.ok('two at a time', all(d.until(lambda: size(x) > 999, 5) for x in (f, g)) and n[0] != n[1], n); ends('two', *n); Shot(d, f).same('one of them'); Shot(d, g).same('and the smaller one', 2)
+    # somebody waits for it
+    t = time.time(); d.says('so long and no longer', 0, '^$', 'shell', f'screenrecord --time-limit 2 {f}'); t = time.time() - t; s = Shot(d, f); d.ok('two seconds', 2 <= t < 8 and 1.9 < s.long < 3, (t, s.long))
+    pid = lambda: d.until(lambda: d.out('pidof screenrecord'), 5)
+    with d.reads('waits', 'shell', f'screenrecord {f}') as (p, said): n = pid(); d.open(REL); time.sleep(1); d.eq('it goes on in the next app, and somebody still waits', (d.out('pidof screenrecord'), p.poll()), (n, None)); d.sh('pkill -INT screenrecord'); d.ok('it is stopped by its name', d.until(lambda: p.poll() is not None, 5) and p.returncode == 0 and said() == '', (p.poll(), said()))
+    Shot(d, f).same('and has shown that one')
+    with d.reads('leaves', 'shell', f'screenrecord {f}') as (p, said): n = pid(); d.ok('and again', n and d.until(lambda: size(f) > 999, 5), n)
+    d.ok('whoever waited has gone: so does it', gone(n), d.out('ps -A')); Shot(d, f).same('and the film is whole'); n = begins(); d.sh(f'kill -9 {n}'); d.ok('it can be ended at once', gone(n), d.out('ps -A'))
+    for a, c, e in (('', 2, r'Must specify output file \(see --help\)\.'), (f'--size 12 {f}', 2, "Invalid size '12', must be width x height"), (f'--bit-rate 5 {f}', 2, r'Bit rate 5bps outside acceptable range \[100000,200000000\]'), (f'--time-limit 999 {f}', 2, r'Time limit 999s outside acceptable range \[1,180\]'), (f'--wow {f}', 2, 'unknown option -- wow'), ('/system/film.mp4', 1, "Unable to open '/system/film.mp4': Read-only file system")): d.says(f'no: screenrecord {a}', c, e, 'shell', f'screenrecord {a}')
+    d.sh(f'rm -f {f}* {g}*')
+def decoder():
+    """core/examples/avc.rs, which makes pictures of a stream"""
+    if not getattr(decoder, 'at', None): subprocess.run(['cargo', 'build', '--profile', 'quick', '-q', '-p', 'tinydroid-core', '--example', 'avc'], cwd=HERE, check=True, capture_output=True); decoder.at = f'{HERE}/target/quick/examples/avc'
+    return decoder.at
+PARTS = (quiet, hands, scripts, instrument, beside, shell, aside, installer, pictures, looks, film, record, network, streams, tools)
+def helper():
+    """tests/beside, as people get it"""
+    o, src = f'{HERE}/target/beside.apk', f'{HERE}/tests/beside'
+    if not os.path.exists(o) or os.path.getmtime(o) < max(os.path.getmtime(os.path.join(p, f)) for p, _, l in os.walk(src) for f in l): subprocess.run(['bash', f'{HERE}/tests/apk.sh', src, o], env=os.environ | {'RELEASE': '1'}, capture_output=True, check=True)
+    return o
 def other_dev():
     """The app under its own name, signed with another key"""
     o = f'{HERE}/target/dev2.apk'; b = os.environ.get('TOOLS') or os.path.expanduser('~/tinydroid-tools')

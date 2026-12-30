@@ -54,7 +54,9 @@ public abstract class Am extends IActivityManager.Stub {
 
     // ---- tests ----
     public void finishInstrumentation(IApplicationThread t, int code, Bundle results) {
-        Probe p = Probe.now;
+        Probe p = Realm.guest();
+        if (p != null) { p.instrumentationFinished(p.name, code, results); Runtime.getRuntime().halt(0); }
+        p = Probe.now;
         if (p == null) return;
         p.instrumentationFinished(p.name, code, results);
         if (SystemProperties.getBoolean("debug.probe", false)) Runtime.getRuntime().halt(0);

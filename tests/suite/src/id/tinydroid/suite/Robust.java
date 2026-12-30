@@ -1,8 +1,10 @@
 package id.tinydroid.suite;
 
 import android.graphics.Bitmap;
+import android.net.*;
 import android.opengl.*;
 import android.os.ParcelFileDescriptor;
+import android.system.*;
 import java.io.*;
 import java.nio.*;
 import java.util.*;
@@ -146,6 +148,16 @@ final class Robust {
             int got = 0; byte[] b = new byte[100000]; try (InputStream i = new ParcelFileDescriptor.AutoCloseInputStream(p[0])) { int k; while ((k = i.read(b)) > 0) for (int j = 0; j < k; j++, got++) if (b[j] != (byte) (got >> 16)) throw new AssertionError("wrong at " + got); } t.join(); eq(got, n); eq(at[0], n);
             // whoever waits hears that nobody will read any more
             ParcelFileDescriptor[] q = ParcelFileDescriptor.createPipe(); IOException[] e = { null }; t = new Thread(() -> { try (OutputStream o = new ParcelFileDescriptor.AutoCloseOutputStream(q[1])) { while (true) o.write(b); } catch (IOException x) { e[0] = x; } }); t.start(); Thread.sleep(50); q[0].close(); t.join(2000); eq(e[0] != null, true);
+        });
+        s.test("sockets that do not wait", () -> {
+            FileDescriptor a = new FileDescriptor(), b = new FileDescriptor(); Os.socketpair(OsConstants.AF_UNIX, OsConstants.SOCK_STREAM, 0, a, b); byte[] d = new byte[64 << 10]; int[] n = { 0, 0, 0 }; int now = 0x40;
+            // in a thread of its own: one that waits after all does so for ever
+            Thread t = new Thread(() -> { try { Os.recvfrom(a, d, 0, d.length, now, null); } catch (Exception e) { n[0] = ((ErrnoException) e).errno; } try { while (true) n[1] += Os.sendto(a, d, 0, d.length, now, null, 0); } catch (Exception e) { n[2] = ((ErrnoException) e).errno; } });
+            t.start(); t.join(3000); eq(t.isAlive(), false); eq(n[0], OsConstants.EAGAIN); eq(n[2], OsConstants.EAGAIN);
+            // what has been taken arrives, and then there is room again
+            int got = 0; while (got < n[1]) got += Os.read(b, d, 0, d.length); eq(got, n[1]); eq(Os.sendto(a, d, 0, 5, now, null, 0), 5); eq(Os.recvfrom(b, d, 0, d.length, now, null), 5); Os.close(a); eq(Os.recvfrom(b, d, 0, d.length, now, null), 0); Os.close(b);
+            // whoever calls from the app is the app
+            LocalServerSocket l = new LocalServerSocket("robust"); LocalSocket c = new LocalSocket(); c.connect(new LocalSocketAddress("robust")); LocalSocket e = l.accept(); Credentials w = e.getPeerCredentials(); eq(w.getUid() + " " + w.getPid(), android.os.Process.myUid() + " " + android.os.Process.myPid()); c.close(); e.close(); l.close();
         });
         s.test("commands that write without an end", () -> {
             Process p = new ProcessBuilder("sh", "-c", "yes > /dev/null").start(); Thread.sleep(50); long t = System.nanoTime(); Thread.sleep(10); if (System.nanoTime() - t > 400000000L) throw new AssertionError("the device stood still"); p.destroy(); eq(p.waitFor(5, TimeUnit.SECONDS), true);

@@ -19,11 +19,13 @@ public abstract class Settings extends Binder implements IContentProvider {
     /** "system/font_scale" and the like to the value */
     final TreeMap<String, String> v = new TreeMap<>();
     private final TreeMap<String, String> plain = new TreeMap<>();
+    /** How the device is held. Each app has its own, so what stands here is no more than its place. */
+    private static final String HELD = "system/user_rotation";
 
     void init() {
         String[] d = { "global/airplane_mode_on", "0", "global/auto_time", "1", "global/auto_time_zone", "1", "global/device_provisioned", "1", "secure/user_setup_complete", "1", "global/adb_enabled", "0", "global/development_settings_enabled", "0",
             "global/window_animation_scale", "1", "global/transition_animation_scale", "1", "global/animator_duration_scale", "1", "system/screen_brightness", "128", "system/screen_brightness_mode", "0", "system/screen_off_timeout", "600000", "system/font_scale", "1.0",
-            "system/haptic_feedback_enabled", "0", "system/sound_effects_enabled", "0", "system/accelerometer_rotation", "0", "secure/default_input_method", "tinydroid/.Ime", "secure/enabled_input_methods", "tinydroid/.Ime", "system/show_password", "1", "system/vibrate_when_ringing", "0", "system/ringtone", Bells.uri(0), "system/notification_sound", Bells.uri(1), "system/alarm_alert", Bells.uri(2), "secure/install_non_market_apps", "1",
+            "system/haptic_feedback_enabled", "0", "system/sound_effects_enabled", "0", "system/accelerometer_rotation", "0", HELD, "0", "secure/ui_night_mode", "1", "secure/default_input_method", "tinydroid/.Ime", "secure/enabled_input_methods", "tinydroid/.Ime", "system/show_password", "1", "system/vibrate_when_ringing", "0", "system/ringtone", Bells.uri(0), "system/notification_sound", Bells.uri(1), "system/alarm_alert", Bells.uri(2), "secure/install_non_market_apps", "1",
             "global/http_proxy", "", "global/wifi_on", "1", "global/mobile_data", "0", "global/data_roaming", "0", "global/device_name", "Tinydroid", "secure/bluetooth_name", "Tinydroid",
             // each app has another one, and it stays: some games know their players by it
             "secure/android_id", Sys.id("android_id " + Pm.get().app.packageName).substring(0, 16) };
@@ -42,15 +44,16 @@ public abstract class Settings extends Binder implements IContentProvider {
         for (String k : plain.keySet()) if (!v.containsKey(k)) s.append('-').append(k).append('\n');
         if (s.length() == 0) FILE.delete(); else Apps.write(FILE, s.toString().getBytes());
     }
-    synchronized String get(String table, String k) { return v.get(table + "/" + k); }
+    synchronized String get(String table, String k) { String at = table + "/" + k; return at.equals(HELD) ? Integer.toString(Wm.user) : v.get(at); }
     void put(String table, String k, String x) {
         String at = table + "/" + k;
-        synchronized (this) {
+        if (at.equals(HELD)) try { Wm.user(x == null ? "0" : x); } catch (NumberFormatException e) { return; }
+        else synchronized (this) {
             String old = x == null ? v.remove(at) : v.put(at, x);
             if (Objects.equals(old, x)) return;
             save();
         }
-        if (at.equals("system/user_rotation")) try { Wm.user(x == null ? "0" : x); } catch (NumberFormatException e) { }
+        if (at.equals("system/font_scale") || at.equals("secure/ui_night_mode")) Atm.get().follow(true);
         if (at.equals("system/time_12_24")) Boot.counts();
         // the names Android has for the rate of the screen
         if (at.equals("system/peak_refresh_rate") || at.equals("system/min_refresh_rate")) try { Prefs.fps(x == null ? 0 : Math.round(Float.parseFloat(x))); } catch (NumberFormatException e) { }
@@ -77,7 +80,7 @@ public abstract class Settings extends Binder implements IContentProvider {
         else if (method.startsWith("LIST_")) b.putStringArrayList("result_settings_list", list(table));
         return b;
     }
-    synchronized ArrayList<String> list(String table) { ArrayList<String> l = new ArrayList<>(); for (Map.Entry<String, String> e : v.entrySet()) if (e.getKey().startsWith(table + "/")) l.add(e.getKey().substring(table.length() + 1) + "=" + e.getValue()); return l; }
+    synchronized ArrayList<String> list(String table) { ArrayList<String> l = new ArrayList<>(); for (Map.Entry<String, String> e : v.entrySet()) if (e.getKey().startsWith(table + "/")) { String k = e.getKey().substring(table.length() + 1); l.add(k + "=" + get(table, k)); } return l; }
 
     // the same as a table of names and values
     private static final Pattern NAME = Pattern.compile("[\\s(]*name\\s*=\\s*(?:\\?|'([^']*)'|\"([^\"]*)\")[\\s)]*");

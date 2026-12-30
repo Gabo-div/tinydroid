@@ -74,6 +74,13 @@ public class Main extends Activity {
                 }
                 break;
             }
+            // the device as an app sees it: dark or light, and what its resources make of that, how large letters are, and how it is held
+            case "looks": {
+                android.content.res.Configuration c = getResources().getConfiguration();
+                android.content.res.TypedArray t = new ContextThemeWrapper(this, android.R.style.Theme_DeviceDefault_DayNight).obtainStyledAttributes(new int[] { android.R.attr.isLightTheme });
+                say("looks " + ((c.uiMode & 0x30) == 0x20 ? "dark " : "light ") + (t.getBoolean(0, false) ? "light " : "dark ") + c.fontScale + ' ' + count.getTextSize() + ' ' + (c.orientation == 2 ? "lying" : "upright"));
+                break;
+            }
             // a page where nothing moves, and that shows a finger as long as it is there
             case "still": runOnUiThread(() -> {
                 View v = new View(this); v.setBackgroundColor(Color.WHITE); setContentView(v); say("still");
@@ -90,6 +97,15 @@ public class Main extends Activity {
                     if (st == -1) startActivity(r.getParcelableExtra(Intent.EXTRA_INTENT));
                 } }, new android.content.IntentFilter("dev.brought"));
                 s.commit(android.app.PendingIntent.getBroadcast(this, 1, new Intent("dev.brought"), 0).getIntentSender());
+                break;
+            }
+            // files that are open while others are given up
+            case "hold": {
+                InputStream[] f = new InputStream[300]; int n = 0;
+                for (int k = 0; k < f.length; k++) f[k] = new FileInputStream(getPackageCodePath());
+                for (int k = 0; k < 3; k++) { System.gc(); System.runFinalization(); }
+                for (InputStream s : f) try { if (s.read() == 'P') n++; s.close(); } catch (IOException e) { }
+                say("held " + n);
                 break;
             }
             case "installer": say("installer " + getPackageManager().getInstallerPackageName(getPackageName())); break;

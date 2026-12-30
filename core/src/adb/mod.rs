@@ -11,6 +11,8 @@ pub mod droid;
 pub mod exec;
 pub mod kin;
 pub mod log;
+pub mod record;
+pub mod scrcpy;
 pub mod sh;
 pub mod sync;
 use crate::machine::Machine;
@@ -20,7 +22,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::future::{poll_fn, Future};
 use std::pin::Pin;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 use std::task::{Context, Poll, Waker};
 
 pub type Job = Pin<Box<dyn Future<Output = ()>>>;
@@ -30,9 +32,10 @@ pub const SHELL: u32 = 2000;
 pub const HELP: &str = "help";
 /// What the virtual machine keeps for us while ADB is on.
 #[derive(Default)]
-pub struct Side { pub log: log::Ring, pub said: Vec<(u32, i32, String, String)>, /* what apps have started */ pub jobs: Vec<exec::Proc> }
+pub struct Side { pub log: log::Ring, /* the number of the last question to Java */ asked: u32, pub said: Vec<(u32, i32, String, String)>, /* who hears something before he has his answer, for as long as he waits */ live: Vec<(u32, Weak<RefCell<Vec<u8>>>)>, /* what apps have started, and what the shell has let go on beside itself */ pub jobs: Vec<exec::Proc>, asides: Vec<exec::Aside>, casts: Vec<Weak<scrcpy::Cast>> }
+impl Side { pub fn tell(&mut self, id: u32, b: &[u8]) { if let Some(l) = self.live.iter().find(|l| l.0 == id).and_then(|l| l.1.upgrade()) { l.borrow_mut().extend(b); } } }
 
-pub struct Shared { m: Cell<*mut Machine>, vm: Cell<*mut Vm>, /* questions to Java that the process of an app has, else None */ own: RefCell<Option<VecDeque<String>>>, /* nobody waits for the job who could ask Java for it */ loose: Cell<bool>, moved: Cell<bool>, wake: Cell<u64>, shut: RefCell<Vec<i32>>, /* its number, and whose child it is */ pid: Cell<(u32, u32)>, /* signals that its programs hold back, and those that they do not hear */ mask: Cell<(u64, u64)>, next: Cell<u32>, leaving: Cell<bool>, /* a job that the process of an app has, but not in its own name: UiAutomation speaks for the shell */ shell: Cell<bool>, /* the job at hand goes on in the next process, with these words */ follow: RefCell<Option<Vec<String>>>, /* bytes that went where nobody waits, since the last turn */ lot: Cell<usize>, /* the terminal of a job that native code has started, the group that it belongs to there, and a signal for its program */ tty: RefCell<Option<Rc<crate::pty::Pty>>>, group: Cell<u32>, sig: Cell<u8>, /* how many programs of it have the terminal */ busy: Cell<u32>, /* it is one program and nothing else, which hears signals itself: those on their way to it, and those that it has been sent */ real: Cell<bool>, hits: Cell<u64>, sent: Cell<u64>, /* what its program has open beyond the first three: which one and what it is (Program::more), and where it leads */ more: RefCell<Vec<(String, sh::Io)>> }
+pub struct Shared { m: Cell<*mut Machine>, vm: Cell<*mut Vm>, /* questions to Java that the process of an app has, else None */ own: RefCell<Option<VecDeque<String>>>, /* nobody waits for the job who could ask Java for it */ loose: Cell<bool>, moved: Cell<bool>, wake: Cell<u64>, shut: RefCell<Vec<i32>>, /* its number, and whose child it is */ pid: Cell<(u32, u32)>, /* one that goes on beside a shell: its words, and since when it runs (1/100 s) */ line: RefCell<(Vec<String>, u64)>, /* signals that its programs hold back, and those that they do not hear */ mask: Cell<(u64, u64)>, leaving: Cell<bool>, /* a job that the process of an app has, but not in its own name: UiAutomation speaks for the shell */ shell: Cell<bool>, /* the job at hand goes on in the next process, with these words */ follow: RefCell<Option<Vec<String>>>, /* bytes that went where nobody waits, since the last turn */ lot: Cell<usize>, /* the terminal of a job that native code has started, the group that it belongs to there, and a signal for its program */ tty: RefCell<Option<Rc<crate::pty::Pty>>>, group: Cell<u32>, sig: Cell<u8>, /* how many programs of it have the terminal */ busy: Cell<u32>, /* it is one program and nothing else, which hears signals itself: those on their way to it, and those that it has been sent */ real: Cell<bool>, hits: Cell<u64>, sent: Cell<u64>, /* what its program has open beyond the first three: which one and what it is (Program::more), and where it leads */ more: RefCell<Vec<(String, sh::Io)>> }
 #[derive(Clone)]
 pub struct Cx(Rc<Shared>);
 #[allow(clippy::mut_from_ref)]
@@ -52,6 +55,8 @@ impl Cx {
         poll_fn(|w| { let u = self.vm().ext.files.watch.clone(); let was = u.user.replace(Some(app.into())); let r = f.as_mut().poll(w); u.user.replace(was); r }).await
     }
     pub fn moved(&self) { self.0.moved.set(true); }
+    /// It is worth to look again at this time (ns; 0: at once, but after the device had a turn).
+    pub fn again(&self, at: u64) { self.0.wake.set(self.0.wake.get().min(at)); }
     /// Is this process about to be replaced by one with another app?
     pub fn leaving(&self) -> bool { self.0.leaving.get() }
     /// Wait until there is an answer.
@@ -72,9 +77,23 @@ impl Cx {
     /// So much was written, or read, without a wait: a turn for the device after each MiB
     pub async fn lot(&self, n: usize) { let n = self.0.lot.get() + n; self.0.lot.set(if n >= 1 << 20 { 0 } else { n }); if n >= 1 << 20 { self.turn().await; } }
     /// Ask the Java side; it answers with an exit code, output and complaints.
-    pub async fn java(&self, a: &[String]) -> (i32, String, String) {
-        let id = self.0.next.get() + 1;
-        self.0.next.set(id);
+    pub async fn java(&self, a: &[String]) -> (i32, String, String) { let id = self.number(); self.ask(id, a).await }
+    /// The same for something that takes long: what it says until then goes to `out` at once. The last one: has there been anything? The code is -1 if this process is
+    /// about to be replaced and there is no answer yet.
+    pub async fn hear(&self, a: &[String], out: &sh::Io) -> (i32, String, String, bool) {
+        let (id, live) = (self.number(), Rc::new(RefCell::new(vec![])));
+        if let Some(s) = &mut self.vm().ext.adb { s.live.retain(|l| l.1.strong_count() > 0); s.live.push((id, Rc::downgrade(&live))); }
+        let (mut end, mut any) = (Box::pin(self.ask(id, a)), false);
+        loop {
+            let r = poll_fn(|w| match end.as_mut().poll(w) { Poll::Ready(r) => Poll::Ready(Some(r)), _ if self.leaving() => Poll::Ready(Some((-1, String::new(), String::new()))), _ if !live.borrow().is_empty() => { self.moved(); Poll::Ready(None) } _ => Poll::Pending }).await;
+            let b = std::mem::take(&mut *live.borrow_mut());
+            if !b.is_empty() { any = true; out.write(self, &b).await; }
+            if let Some((c, o, e)) = r { return (c, o, e, any); }
+        }
+    }
+    /// Those of all connections count together, or somebody would hear what another one has asked.
+    fn number(&self) -> u32 { let s = self.vm().ext.adb.get_or_insert_with(Default::default); s.asked += 1; s.asked }
+    async fn ask(&self, id: u32, a: &[String]) -> (i32, String, String) {
         if self.0.own.borrow().is_some() && !self.0.loose.get() {
             if let Some(q) = &mut *self.0.own.borrow_mut() { q.push_back(format!("{id}\u{1}{}", a.join("\u{1}"))); }
             crate::natives::io::wake_io(self.vm());
@@ -102,9 +121,9 @@ impl Cx {
     async fn said(&self, id: u32) -> (i32, String, String) { self.until(|| { let s = &mut self.vm().ext.adb.as_mut()?.said; let i = s.iter().position(|x| x.0 == id)?; let x = s.swap_remove(i); Some((x.1, x.2, x.3)) }).await }
 }
 
-/// Bytes on their way. `shut`: nobody writes any more, `gone`: nobody reads any more.
+/// Bytes on their way. `shut`: nobody writes any more, `gone`: nobody reads any more. `asked`: is somebody in the device still to answer to what has come through it? None: whoever writes waits for no answer.
 #[derive(Default)]
-pub struct Pipe { pub q: RefCell<VecDeque<u8>>, pub shut: Cell<bool>, pub gone: Cell<bool> }
+pub struct Pipe { pub q: RefCell<VecDeque<u8>>, pub shut: Cell<bool>, pub gone: Cell<bool>, asked: Cell<Option<bool>> }
 pub const ROOM: usize = 32 << 10;
 impl Pipe {
     /// False if nobody wants it.
@@ -166,13 +185,12 @@ pub struct Conn { cx: Cx, pub out: Vec<u8>, head: Vec<u8>, left: usize, cmd: (u3
 
 impl Conn {
     pub fn new() -> Conn {
-        let s = Shared { m: Cell::new(std::ptr::null_mut()), vm: Cell::new(std::ptr::null_mut()), own: Default::default(), loose: Default::default(), moved: Cell::new(false), wake: Cell::new(u64::MAX), shut: Default::default(), pid: Default::default(), mask: Default::default(), next: Cell::new(0), leaving: Cell::new(false), shell: Cell::new(false), follow: Default::default(), lot: Cell::new(0), tty: Default::default(), group: Cell::new(4321), sig: Default::default(), busy: Default::default(), real: Default::default(), hits: Default::default(), sent: Default::default(), more: Default::default() };
+        let s = Shared { m: Cell::new(std::ptr::null_mut()), vm: Cell::new(std::ptr::null_mut()), own: Default::default(), loose: Default::default(), moved: Cell::new(false), wake: Cell::new(u64::MAX), shut: Default::default(), pid: Default::default(), line: Default::default(), mask: Default::default(), leaving: Cell::new(false), shell: Cell::new(false), follow: Default::default(), lot: Cell::new(0), tty: Default::default(), group: Cell::new(4321), sig: Default::default(), busy: Default::default(), real: Default::default(), hits: Default::default(), sent: Default::default(), more: Default::default() };
         Conn { cx: Cx(Rc::new(s)), out: vec![], head: vec![], left: 0, cmd: (0, 0, 0), body: vec![], up: false, ver: VERSION, max: 4096, streams: vec![], last: 0, later: vec![], rev: vec![], dead: false }
     }
     /// A connection that another process has made. `s` comes from `state`.
     pub fn resume(s: &str) -> Option<Conn> {
         let (s, part) = s.split_once('+').unwrap_or((s, ""));
-        let hex = |d: &str| (0..d.len() / 2).map(|i| u8::from_str_radix(d.get(i * 2..i * 2 + 2)?, 16).ok()).collect::<Option<Vec<u8>>>();
         let mut going = s.split('_');
         let s = going.next()?;
         let numbers = |s: &str| s.split('/').filter_map(|x| x.parse().ok()).collect::<Vec<u32>>();
@@ -180,15 +198,18 @@ impl Conn {
         (c.ver, c.max, c.last, c.up) = (*v.first()?, *v.get(1)? as usize, *v.get(2)?, true);
         for s in going {
             let (s, w) = s.split_once(':').unwrap_or((s, ""));
-            if s == "r" { let t = String::from_utf8(hex(w)?).ok()?; let (at, to) = t.split_once(';')?; c.rev.push(Rev { at: at.into(), to: to.into(), fd: -1 }); continue; }
-            if let [peer] = numbers(s)[..] { c.later.push((peer, hex(w)?)); continue; }
-            let ([id, peer, two], (rx, tx)) = (numbers(s)[..].try_into().ok()?, <(Rc<Pipe>, Rc<Pipe>)>::default());
-            let words = if w.is_empty() { vec![] } else { String::from_utf8(hex(w)?).ok()?.split('\u{1}').map(String::from).collect() };
-            let j = droid::follow(c.cx.clone(), two & 1 != 0, words, rx.clone(), tx.clone());
-            c.streams.push(Stream { id, peer, rx, owe: false, tx, busy: two & 2 != 0, job: Some(Box::pin(j)), v2: two & 1 != 0, follow: None, door: false, over: false });
+            if s == "r" { let t = String::from_utf8(unhex(w)?).ok()?; let (at, to) = t.split_once(';')?; c.rev.push(Rev { at: at.into(), to: to.into(), fd: -1 }); continue; }
+            if let [peer] = numbers(s)[..] { c.later.push((peer, unhex(w)?)); continue; }
+            let ([id, peer, how], (rx, tx)) = (numbers(s)[..].try_into().ok()?, <(Rc<Pipe>, Rc<Pipe>)>::default());
+            let (w, came) = w.split_once(':').unwrap_or((w, ""));
+            rx.q.borrow_mut().extend(unhex(came)?);
+            let words: Vec<String> = if w.is_empty() { vec![] } else { String::from_utf8(unhex(w)?).ok()?.split('\u{1}').map(String::from).collect() };
+            let door = words.first().is_some_and(|w| w == scrcpy::GOES_ON);
+            let j = droid::follow(c.cx.clone(), how & 1 != 0, words, rx.clone(), tx.clone());
+            c.streams.push(Stream { id, peer, rx, owe: how & 4 != 0, tx, busy: how & 2 != 0, job: Some(Box::pin(j)), v2: how & 1 != 0, follow: None, door, over: false });
         }
         if let Some((n, d)) = part.split_once(':') {
-            let d = hex(d)?;
+            let d = unhex(d)?;
             match numbers(n)[..] { [a, b, x, left] => { c.cmd = (a, b, x); c.left = left as usize; c.body = d; } _ => c.head = d }
         }
         Some(c)
@@ -197,9 +218,11 @@ impl Conn {
     pub fn state(&self) -> Option<String> {
         // a command that has only come in part is for the next process, and that has to be told what there is of it
         let part = if self.left > 0 { &self.body } else { &self.head };
-        if !self.up || self.dead || !self.out.is_empty() || part.len() + self.later.iter().map(|l| l.1.len()).sum::<usize>() > 4 << 10 { return None; }
+        // and so are bytes for a stream that goes on, if nobody has read them yet
+        let come = self.streams.iter().filter(|t| t.follow.is_some()).map(|t| t.rx.q.borrow().len()).sum::<usize>();
+        if !self.up || self.dead || !self.out.is_empty() || part.len() + come + self.later.iter().map(|l| l.1.len()).sum::<usize>() > 4 << 10 { return None; }
         let mut s = format!("{}/{}/{}", self.ver, self.max, self.last);
-        for t in &self.streams { if let Some(w) = &t.follow { s.push_str(&format!("_{}/{}/{}:", t.id, t.peer, t.v2 as u8 | (t.busy as u8) << 1)); for b in w.join("\u{1}").bytes() { s.push_str(&format!("{b:02x}")); } } }
+        for t in &self.streams { if let Some(w) = &t.follow { s.push_str(&format!("_{}/{}/{}:", t.id, t.peer, t.v2 as u8 | (t.busy as u8) << 1 | (t.owe as u8) << 2)); for b in w.join("\u{1}").bytes() { s.push_str(&format!("{b:02x}")); } let q = t.rx.q.borrow(); if !q.is_empty() { s.push(':'); } for b in &*q { s.push_str(&format!("{b:02x}")); } } }
         for r in &self.rev { s.push_str("_r:"); for b in format!("{};{}", r.at, r.to).bytes() { s.push_str(&format!("{b:02x}")); } }
         for (a, w) in &self.later { s.push_str(&format!("_{a}:")); for b in w { s.push_str(&format!("{b:02x}")); } }
         if self.left > 0 { s.push_str(&format!("+{}/{}/{}/{}:", self.cmd.0, self.cmd.1, self.cmd.2, self.left)); } else if !part.is_empty() { s.push_str("+:"); }
@@ -264,7 +287,7 @@ impl Conn {
                 }
             }
             OKAY => if let Some(s) = self.streams.iter_mut().find(|s| s.id == b) { s.busy = false; if s.peer == 0 { s.peer = a; } },
-            WRTE => match self.streams.iter_mut().find(|s| s.id == b && !s.over) { Some(s) => s.owe = true, None => self.send(CLSE, 0, a, &[]) },
+            WRTE => match self.streams.iter_mut().find(|s| s.id == b && !s.over) { Some(s) => { s.owe = true; s.rx.asked.set(s.rx.asked.get().map(|_| true)); } None => self.send(CLSE, 0, a, &[]) },
             CLSE => if let Some(i) = self.streams.iter().position(|s| s.id == b && !s.over) { let s = &mut self.streams[i]; s.rx.shut.set(true); s.tx.gone.set(true); s.over = true; if !s.door { self.streams.remove(i); } self.send(CLSE, b, a, &[]); },
             _ => {}
         }
@@ -322,14 +345,14 @@ impl Conn {
             let mut i = 0;
             while i < self.streams.len() {
                 let s = &mut self.streams[i];
-                if let Some(j) = &mut s.job { if j.as_mut().poll(&mut w).is_ready() { s.job = None; s.tx.shut.set(true); s.rx.gone.set(true); s.rx.q.borrow_mut().clear(); cx.moved(); } }
+                if let Some(j) = &mut s.job { if j.as_mut().poll(&mut w).is_ready() { s.job = None; s.tx.shut.set(true); s.tx.gone.set(true); s.rx.gone.set(true); s.rx.q.borrow_mut().clear(); cx.moved(); } }
                 if let Some(w) = cx.0.follow.take() { s.follow = Some(w); }
                 let (id, peer) = (s.id, s.peer);
                 if s.over { if s.job.is_none() { self.streams.remove(i); } else { i += 1; } continue; }
                 let ok = s.owe && s.rx.q.borrow().len() < 4096;
                 if ok { s.owe = false; }
                 let n = if s.busy { 0 } else { s.tx.q.borrow().len().min(self.max) };
-                let d: Vec<u8> = if n > 0 { s.busy = true; s.tx.q.borrow_mut().drain(..n).collect() } else { vec![] };
+                let d: Vec<u8> = if n > 0 { s.busy = true; s.rx.asked.set(s.rx.asked.get().map(|_| false)); s.tx.q.borrow_mut().drain(..n).collect() } else { vec![] };
                 let end = !s.busy && s.tx.shut.get() && s.job.is_none();
                 if ok { self.send(OKAY, id, peer, &[]); cx.moved(); }
                 if n > 0 { self.send(WRTE, id, peer, &d); cx.moved(); }
@@ -344,6 +367,8 @@ impl Conn {
         let at = cx.0.wake.get();
         (if cx.0.moved.get() { 0 } else if at == u64::MAX { at } else { at.saturating_sub(m.vm.host.now()) }, any)
     }
+    /// Does somebody wait for the answer of an app, or of a helper beside it?
+    pub fn asked(&self) -> bool { self.streams.iter().any(|s| s.job.is_some() && s.rx.asked.get() == Some(true)) }
     /// This process is about to be replaced: whoever waits for nothing in particular is to come to an end.
     pub fn leave(&mut self) { self.cx.0.leaving.set(true); }
     pub fn idle(&self) -> bool { self.streams.iter().all(|s| s.follow.is_some() && !s.busy && s.tx.q.borrow().is_empty()) && self.out.is_empty() }
@@ -385,6 +410,8 @@ impl Console {
 }
 impl Default for Console { fn default() -> Console { Console::new() } }
 
+/// Bytes that were written as digits, for the next process
+fn unhex(d: &str) -> Option<Vec<u8>> { (0..d.len() / 2).map(|i| u8::from_str_radix(d.get(i * 2..i * 2 + 2)?, 16).ok()).collect() }
 fn word(d: &[u8]) -> u32 { u32::from_le_bytes(d[..4].try_into().unwrap()) }
 /// Text and nothing else.
 fn just(cx: &Cx, tx: Rc<Pipe>, s: impl Into<Vec<u8>>) -> Option<Job> { let (cx, s) = (cx.clone(), s.into()); Some(Box::pin(async move { tx.write(&cx, &s).await; })) }
@@ -412,7 +439,7 @@ fn service(cx: &Cx, name: &str, rx: Rc<Pipe>, tx: Rc<Pipe>) -> Option<Job> {
         "jdwp" => { cx.vm().log(5, "adbd", NO_JDWP); None }
         // a list that is empty and stays so
         "track-jdwp" | "track-app" => Some(Box::pin(async move { tx.write(&c, b"0000").await; loop { if rx.read(&c, 4096).await.is_empty() || c.leaving() { break; } } })),
-        "localabstract" => door(cx, &[&[0], v.as_bytes()].concat(), rx, tx),
+        "localabstract" => scrcpy::call(cx, v, &rx, &tx).or_else(|| door(cx, &[&[0], v.as_bytes()].concat(), rx, tx)),
         "localfilesystem" => door(cx, v.as_bytes(), rx, tx),
         "tcp" => door(cx, name.as_bytes(), rx, tx),
         "framebuffer" => Some(Box::pin(async move { droid::framebuffer(c, tx).await })),
@@ -428,9 +455,17 @@ fn door(cx: &Cx, name: &[u8], rx: Rc<Pipe>, tx: Rc<Pipe>) -> Option<Job> {
         None => f.unix(2),
     };
     let s = File { cx: cx.clone(), fd };
-    if !name.starts_with(b"tcp:") { f.unix_connect(fd, name).ok()?; }
+    if !name.starts_with(b"tcp:") { f.unix_call(fd, name, true).ok()?; }
     crate::natives::io::wake_io(cx.vm());
+    rx.asked.set(Some(false));
     Some(Box::pin(carry(cx.clone(), s, rx, tx)))
+}
+/// /proc/net/unix as the shell sees it: who listens at a local socket. Tools look there for the one of an app, or of a program that they have just started.
+pub fn sockets(vm: &Vm) -> String {
+    let apps = vm.ext.files.doors().into_iter().map(|d| d.0).filter(|n| !n.starts_with("tcp "));
+    let ours = vm.ext.adb.iter().flat_map(|s| &s.casts).filter_map(|c| c.upgrade()).filter_map(|c| c.waits().map(|n| format!("\0{n}")));
+    let lines = apps.chain(ours).enumerate().map(|(i, n)| format!("0000000000000000: 00000002 00000000 00010000 0001 01 {:5} {}\n", 20000 + i, n.replace('\0', "@")));
+    std::iter::once("Num       RefCount Protocol Flags    Type St Inode Path\n".to_string()).chain(lines).collect()
 }
 /// Listen in the device for `adb reverse`: the descriptor, and the port
 fn listen(m: &mut Machine, at: &str) -> Result<(i32, u16), i32> {
@@ -486,5 +521,20 @@ mod tests {
         assert_eq!(d.streams.iter().map(|s| (s.id, s.peer, s.v2, s.busy)).collect::<Vec<_>>(), [(3, 103, true, false), (4, 104, false, true)]);
         assert_eq!((d.rev.iter().map(|r| format!("{}>{}", r.at, r.to)).collect::<Vec<_>>(), &d.later), (vec!["tcp:8081>tcp:19000".to_string(), "localabstract:a b>tcp:1".into()], &c.later));
         for t in ["", "1", "1/2/3_", "1/2/3_x:zz", "1/2/3_1/2/3:0g", "1/2/3_r:41"] { assert!(Conn::resume(t).is_none(), "{t}"); }
+    }
+    /// What has come for a stream that goes on, and nobody has read yet, is there afterwards, and the other side still hears that it has come.
+    #[test]
+    fn nothing_is_lost_on_the_way() {
+        let mut c = Conn::new();
+        (c.up, c.last) = (true, 2);
+        let s = |id: u32, owe: bool, rx: &[u8]| { let p = Pipe::default(); p.q.borrow_mut().extend(rx); Stream { id, peer: id + 100, rx: Rc::new(p), owe, tx: Default::default(), busy: id == 2, job: None, v2: false, follow: Some(vec!["logcat".into(), "a:b".into()]), door: false, over: false } };
+        c.streams = vec![s(1, true, &[2, 0, 255, b':', b'_']), s(2, false, &[])];
+        let t = c.state().unwrap();
+        assert!(!t.contains(','));
+        let d = Conn::resume(&t).unwrap();
+        assert_eq!(d.streams.iter().map(|s| (s.id, s.owe, s.busy, s.rx.q.borrow().iter().copied().collect::<Vec<u8>>())).collect::<Vec<_>>(), [(1, true, false, vec![2, 0, 255, b':', b'_']), (2, false, true, vec![])]);
+        // too much for that: the connection ends, and whoever has sent it knows it
+        c.streams = vec![s(1, true, &[7; 5000])];
+        assert!(c.state().is_none());
     }
 }

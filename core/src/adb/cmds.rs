@@ -237,8 +237,8 @@ fn owner(p: &str) -> (u32, u32) {
     let under = |d: &str| p.strip_prefix(d).map_or(false, |r| r.starts_with('/'));
     if ["/data/data", "/data/user/0", "/data/user_de/0"].iter().any(|d| under(d)) { (10085, 10085) } else if p == "/sdcard" || under("/sdcard") || under("/storage") { (ROOT, 1015) } else if p == "/data/local" || under("/data/local") { (SHELL, SHELL) } else if p == "/data" || under("/data") { (1000, 1000) } else { (ROOT, ROOT) }
 }
-const BUILTIN: [&str; 26] = [":", ".", "source", "true", "false", "cd", "pwd", "echo", "printf", "test", "[", "[[", "export", "unset", "set", "shift", "exit", "return", "break", "continue", "read", "exec", "eval", "type", "command", "local"];
-const PROGRAMS: [&str; 100] = ["am", "appops", "awk", "base64", "basename", "bugreport", "cal", "cat", "chcon", "chmod", "chown", "chgrp", "clear", "cmd", "cmp", "content", "cp", "cut", "date", "dd", "df", "dirname", "dmesg", "du", "dumpsys", "env", "expr", "file", "find", "free", "getenforce", "getprop", "grep", "egrep", "fgrep", "groups", "head", "hostname", "id", "ime", "input", "kill", "killall", "ln", "logcat", "log", "ls", "md5sum", "mkdir", "mktemp", "monkey", "more", "mount", "mv", "netstat", "nl", "nohup", "pgrep", "pidof", "pkill", "pm", "printenv", "ps", "readlink", "realpath", "reboot", "restorecon", "rev", "rm", "rmdir", "run-as", "screencap", "sed", "seq", "service", "setenforce", "setprop", "settings", "sh", "sha1sum", "sha256sum", "sleep", "sort", "stat", "svc", "sync", "tac", "tail", "tee", "time", "timeout", "top", "touch", "toybox", "tr", "uiautomator", "uname", "uniq", "uptime", "wc"];
+const BUILTIN: [&str; 27] = [":", ".", "source", "true", "false", "cd", "pwd", "echo", "printf", "test", "[", "[[", "export", "unset", "set", "shift", "exit", "return", "break", "continue", "read", "exec", "eval", "type", "command", "local", "wait"];
+const PROGRAMS: [&str; 102] = ["am", "app_process", "appops", "awk", "base64", "basename", "bugreport", "cal", "cat", "chcon", "chmod", "chown", "chgrp", "clear", "cmd", "cmp", "content", "cp", "cut", "date", "dd", "df", "dirname", "dmesg", "du", "dumpsys", "env", "expr", "file", "find", "free", "getenforce", "getprop", "grep", "egrep", "fgrep", "groups", "head", "hostname", "id", "ime", "input", "kill", "killall", "ln", "logcat", "log", "ls", "md5sum", "mkdir", "mktemp", "monkey", "more", "mount", "mv", "netstat", "nl", "nohup", "pgrep", "pidof", "pkill", "pm", "printenv", "ps", "readlink", "realpath", "reboot", "restorecon", "rev", "rm", "rmdir", "run-as", "screencap", "screenrecord", "sed", "seq", "service", "setenforce", "setprop", "settings", "sh", "sha1sum", "sha256sum", "sleep", "sort", "stat", "svc", "sync", "tac", "tail", "tee", "time", "timeout", "top", "touch", "toybox", "tr", "uiautomator", "uname", "uniq", "uptime", "wc"];
 const MORE: [&str; 17] = ["game", "gl", "cores", "web", "rotate", "which", "whoami", "wm", "xargs", "xxd", "yes", "start", "stop", "umask", "fps", "rate", "help"];
 pub fn find(cx: &Cx, n: &str) -> Option<String> { if cx.app() && exec::hidden(n) { None } else if PROGRAMS.contains(&n) || MORE.contains(&n) && n != "umask" { Some(format!("/system/bin/{n}")) } else { None } }
 /// Every program that can be started by its name
@@ -338,6 +338,13 @@ pub async fn run(sh: &mut Sh, a: Vec<String>, fd: Fds) -> i32 {
             (end && l.is_empty()) as i32
         }
         "eval" => { let t = a[1..].join(" "); sh.eval(&t, fd).await }
+        "wait" => {
+            let over = async |k: &exec::Code| cx.until(|| k.get().or(cx.leaving().then_some(0))).await;
+            if a.len() == 1 { for k in &sh.kids { over(&k.1).await; } }
+            let mut r = 0;
+            for x in &a[1..] { r = match sh.kids.iter().find(|k| k.0.to_string() == *x) { Some(k) => exec::status(over(&k.1).await), None => 127 }; }
+            r
+        }
         "exec" => { if a.len() == 1 { return 0; } let r = sh.call(a[1..].to_vec(), fd).await; sh.over = Some(r); r }
         "." | "source" => { let p = sh.path(a.get(1).map_or("", |x| x)); match cx.vm().ext.files.slurp(&p) { Some(b) => { let t = String::from_utf8_lossy(&b).into_owned(); sh.eval(&t, fd).await } None => { fd.e.write(cx, format!("/system/bin/sh: .: {p}: No such file or directory\n").as_bytes()).await; 1 } } }
         "command" | "type" | "which" => {

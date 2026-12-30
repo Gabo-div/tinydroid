@@ -8,12 +8,14 @@ import android.content.pm.*;
 import android.os.*;
 import android.util.Log;
 import android.util.proto.ProtoOutputStream;
+import android.view.KeyEvent;
 import java.io.*;
 import java.util.*;
 
 /**
  * `am instrument`: an app is started by its own tests instead of its first screen. The process that was asked for it is gone by the time they
- * run, so what they say goes to a file, and adb reads it there; the log has it as well.
+ * run, so what they say goes to a file, and adb reads it there; the log has it as well. Tests of a package without a screen begin beside the app in front (Realm.beside):
+ * what they say goes to whoever has asked for them, at once, and to nobody else, since it may be meant for him alone.
  */
 final class Probe extends IInstrumentationWatcher.Stub {
     static final String START = "tinydroid.instrument", FORM = "tinydroid.form";
@@ -21,30 +23,37 @@ final class Probe extends IInstrumentationWatcher.Stub {
     static final File SAID = new File("/data/system/instrument");
     /** The one that runs now, or null */
     static Probe now;
-    ComponentName name;
-    Bundle args;
+    final ComponentName name;
+    final Bundle args;
     /** As the options of `am instrument` say it: "-r" all that there is, "-m" the same as a protocol buffer, null what people read */
-    private String form;
+    private final String form;
     private boolean over;
     private OutputStream out;
+    /** Beside the app: the package that has nothing to show, its file, and who hears what is said, null if nobody waits */
+    final ApplicationInfo on;
+    private final String file;
+    private final Adb to;
 
+    private Probe(ComponentName n, Bundle b) { this(n, b, null, null, null); }
+    Probe(ComponentName n, Bundle b, ApplicationInfo on, String file, Adb to) {
+        name = n; this.on = on; this.file = file; this.to = to;
+        args = b == null ? new Bundle() : new Bundle(b);
+        form = args.getString(FORM);
+        args.remove(FORM);
+    }
     /** Is this what the app was started for? */
     static Probe asked(String uri) {
         if (!uri.contains("action=" + START)) return null;
         try {
             Intent i = Intent.parseUri(uri, Intent.URI_INTENT_SCHEME);
-            Probe p = new Probe();
-            p.name = i.getComponent();
-            p.args = i.getExtras() == null ? new Bundle() : new Bundle(i.getExtras());
-            p.form = p.args.getString(FORM);
-            p.args.remove(FORM);
-            return now = p;
+            return now = new Probe(i.getComponent(), i.getExtras());
         } catch (java.net.URISyntaxException e) { return null; }
     }
     /** What an app has to start its tests with; null if there is none of this name. */
     static InstrumentationInfo info(ComponentName n) { return n == null ? null : Pm.get().getInstrumentationInfo(n, 0); }
-    private void say(String s) { if (s.isEmpty()) return; for (String l : s.split("\n")) Log.i("instrument", l); say(s.getBytes()); }
+    private void say(String s) { if (s.isEmpty()) return; if (on == null) for (String l : s.split("\n")) Log.i("instrument", l); say(s.getBytes()); }
     private synchronized void say(byte[] b) {
+        if (on != null) { if (to != null) to.tell(b); return; }
         int n = b.length;
         byte[] a = Arrays.copyOf(new byte[] { (byte) n, (byte) (n >> 8), (byte) (n >> 16), (byte) (n >> 24) }, 4 + n);
         System.arraycopy(b, 0, a, 4, n);
@@ -99,15 +108,21 @@ final class Probe extends IInstrumentationWatcher.Stub {
     }
     public void instrumentationStatus(ComponentName n, int code, Bundle b) { if (!over) tell("STATUS", code, b, "STATUS_"); }
     public void instrumentationFinished(ComponentName n, int code, Bundle b) { if (over) return; tell("RESULT", code, b, ""); end(); }
-    /** The app has died before its tests were done. */
-    static void crashed(String why) {
-        Probe p = now;
-        if (p == null || p.over) return;
+    /** The process of the app, or the one beside it, has died before the tests were done. */
+    static void crashed(String why) { if (now != null) now.fell(why); }
+    void fell(String why) {
+        if (over) return;
         Bundle b = new Bundle();
-        b.putString("shortMsg", "Process crashed."); b.putString("longMsg", why);
-        p.tell("RESULT", 0, b, ""); p.end();
+        b.putString("shortMsg", "Process crashed."); if (why != null) b.putString("longMsg", why);
+        tell("RESULT", 0, b, ""); end();
     }
-    private void end() { say(new byte[0]); over = true; try { out.close(); } catch (IOException e) { } }
+    private void end() { over = true; if (on != null) return; say(new byte[0]); try { out.close(); } catch (IOException e) { } }
+    /** Beside the app: nothing is left of it, and whoever waits for that goes on. */
+    void gone() { fell(null); if (to != null) to.done(0); }
+    /** Beside the app: the process is about to begin, and asks what there is in its packages. */
+    void known() {
+        try { Pm.get().read(file); if (!name.getPackageName().equals(on.packageName)) Pm.get().read(Apps.find(name.getPackageName()).file); } catch (Exception e) { throw new RuntimeException(e); }
+    }
 
     /** Tests, and the shell, are programs: they use an app only if it is under development. */
     static void robot() { String no = Sys.robot(); if (no != null) throw new SecurityException(no); }
@@ -121,11 +136,17 @@ final class Probe extends IInstrumentationWatcher.Stub {
             android.accessibilityservice.AccessibilityServiceInfo i = new android.accessibilityservice.AccessibilityServiceInfo();
             i.eventTypes = android.view.accessibility.AccessibilityEvent.TYPES_ALL_MASK;
             i.feedbackType = android.accessibilityservice.AccessibilityServiceInfo.FEEDBACK_GENERIC;
-            i.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS;
+            i.flags |= android.accessibilityservice.AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS | android.accessibilityservice.AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS | android.accessibilityservice.AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS;
             Access.get().registerUiTestAutomationService(null, who = c, i, flags);
         }
         public void disconnect() { if (who == null) throw new IllegalStateException("Already disconnected."); Access.get().unregisterUiTestAutomationService(who); who = null; }
-        public boolean injectInputEvent(android.view.InputEvent e, boolean wait) { robot(); return Wm.get().inject(e, wait ? 2 : 0); }
+        public boolean injectInputEvent(android.view.InputEvent e, boolean wait) {
+            robot();
+            KeyEvent k = e instanceof KeyEvent ? (KeyEvent) e : null;
+            // a helper beside the app goes home with this key; tests of the app would end there, for them nothing comes of it (Wm.pass)
+            if (now == null && k != null && k.getKeyCode() == KeyEvent.KEYCODE_HOME) { int a = k.getAction(); new Handler(Boot.looper).post(() -> Wm.input(a, 0, 0, SystemClock.uptimeMillis() * 1000000, KeyEvent.KEYCODE_HOME, 0)); return true; }
+            return Wm.get().inject(e, wait ? 2 : 0);
+        }
         public boolean setRotation(int r) { if (r == UiAutomation.ROTATION_UNFREEZE) Wm.get().thawRotation(); else Wm.get().freezeRotation(r == UiAutomation.ROTATION_FREEZE_CURRENT ? -1 : r); return true; }
         public android.graphics.Bitmap takeScreenshot(android.graphics.Rect crop, int rotation) {
             int[] d = Sys.display(), px;

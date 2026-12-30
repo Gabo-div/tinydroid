@@ -58,7 +58,7 @@ public abstract class Access extends IAccessibilityManager.Stub {
         if (c == null || (types() & e.getEventType()) == 0 || Sys.robot() != null) return;
         AccessibilityEvent x = AccessibilityEvent.obtain(e);
         x.setConnectionId(CONNECTION); x.setSealed(true);
-        try { c.onAccessibilityEvent(x, true); } catch (RemoteException y) { }
+        try { IAccessibilityServiceClient.Stub.asInterface(Realm.see(c.asBinder())).onAccessibilityEvent(x, true); } catch (RemoteException y) { }
     }
     /** Windows have come, gone or changed places. */
     void moved(int id, int how) { if (who != null) sendAccessibilityEvent(AccessibilityEvent.obtainWindowsChangedEvent(id, how), 0); }
@@ -73,6 +73,8 @@ public abstract class Access extends IAccessibilityManager.Stub {
         try { c.init(l, CONNECTION, new Binder()); } catch (RemoteException e) { }
     }
     public void unregisterUiTestAutomationService(IAccessibilityServiceClient c) { if (who == null) return; who = null; info = null; tell(); }
+    /** This process (Realm) is not there any more. */
+    void left(int n) { if (who != null && Realm.home(who.asBinder()) == n) unregisterUiTestAutomationService(who); }
 
     List<AccessibilityWindowInfo> windows() {
         ArrayList<AccessibilityWindowInfo> l = new ArrayList<>();
@@ -149,6 +151,8 @@ public abstract class Access extends IAccessibilityManager.Stub {
         private Eye eye(int id) { Probe.robot(); return all.eye(id); }
         private int flags() { AccessibilityServiceInfo i = all.info; int f = 0; if (i == null) return f; if ((i.flags & AccessibilityServiceInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS) != 0) f |= AccessibilityNodeInfo.FLAG_INCLUDE_NOT_IMPORTANT_VIEWS; if ((i.flags & AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS) != 0) f |= AccessibilityNodeInfo.FLAG_REPORT_VIEW_IDS; return f; }
         private String[] pkg(Eye e) { return new String[] { e.pkg }; }
+        /** The window itself, which may be in another process than who asks (Realm) */
+        private static IAccessibilityInteractionConnection at(Eye e) { return IAccessibilityInteractionConnection.Stub.asInterface(Realm.see(e.c.asBinder())); }
         private static int pid() { return android.os.Process.myPid(); }
         public AccessibilityServiceInfo getServiceInfo() { return all.info; }
         public void setServiceInfo(AccessibilityServiceInfo i) { all.info = i; all.tell(); }
@@ -157,27 +161,27 @@ public abstract class Access extends IAccessibilityManager.Stub {
         public int getWindowIdForLeashToken(IBinder t) { return AccessibilityWindowInfo.UNDEFINED_WINDOW_ID; }
         public String[] findAccessibilityNodeInfoByAccessibilityId(int win, long node, int id, IAccessibilityInteractionConnectionCallback cb, int fl, long tid, Bundle args) throws RemoteException {
             Eye e = eye(win); if (e == null) return null;
-            e.c.findAccessibilityNodeInfoByAccessibilityId(node, null, id, cb, flags() | fl, pid(), tid, null, args); return pkg(e);
+            at(e).findAccessibilityNodeInfoByAccessibilityId(node, null, id, cb, flags() | fl, pid(), tid, null, args); return pkg(e);
         }
         public String[] findAccessibilityNodeInfosByText(int win, long node, String text, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
             Eye e = eye(win); if (e == null) return null;
-            e.c.findAccessibilityNodeInfosByText(node, text, null, id, cb, flags(), pid(), tid, null); return pkg(e);
+            at(e).findAccessibilityNodeInfosByText(node, text, null, id, cb, flags(), pid(), tid, null); return pkg(e);
         }
         public String[] findAccessibilityNodeInfosByViewId(int win, long node, String view, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
             Eye e = eye(win); if (e == null) return null;
-            e.c.findAccessibilityNodeInfosByViewId(node, view, null, id, cb, flags(), pid(), tid, null); return pkg(e);
+            at(e).findAccessibilityNodeInfosByViewId(node, view, null, id, cb, flags(), pid(), tid, null); return pkg(e);
         }
         public String[] findFocus(int win, long node, int type, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
             Eye e = eye(win == AccessibilityWindowInfo.ANY_WINDOW_ID ? AccessibilityWindowInfo.ACTIVE_WINDOW_ID : win); if (e == null) return null;
-            e.c.findFocus(node, type, null, id, cb, flags(), pid(), tid, null); return pkg(e);
+            at(e).findFocus(node, type, null, id, cb, flags(), pid(), tid, null); return pkg(e);
         }
         public String[] focusSearch(int win, long node, int dir, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
             Eye e = eye(win); if (e == null) return null;
-            e.c.focusSearch(node, dir, null, id, cb, flags(), pid(), tid, null); return pkg(e);
+            at(e).focusSearch(node, dir, null, id, cb, flags(), pid(), tid, null); return pkg(e);
         }
         public boolean performAccessibilityAction(int win, long node, int action, Bundle args, int id, IAccessibilityInteractionConnectionCallback cb, long tid) throws RemoteException {
             Eye e = eye(win); if (e == null) return false;
-            e.c.performAccessibilityAction(node, action, args, id, cb, flags(), pid(), tid); return true;
+            at(e).performAccessibilityAction(node, action, args, id, cb, flags(), pid(), tid); return true;
         }
         public boolean performGlobalAction(int a) {
             Probe.robot();

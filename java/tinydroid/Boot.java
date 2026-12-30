@@ -61,6 +61,8 @@ public final class Boot {
         Apps.lent();
         Prefs.start();
         String gone = open();
+        // (somebody may have asked for it before there was an app to have settings for)
+        turned();
         if (gone != null) { Sys.host("toast 9000 " + gone); intent = ""; }
         Prefs.begin();
         // as RuntimeInit does: the libraries behave for an app as in the version of Android that it was made for
@@ -168,12 +170,20 @@ public final class Boot {
     static void turned() { cfg = null; }
     /** Was it started as a television (--tv)? Then apps see one: a remote control instead of fingers, and their own pages for it. */
     static boolean tv() { return "1".equals(android.os.SystemProperties.get("tinydroid.tv")); }
+    /** What somebody has changed in the settings of the device (see `hours`) */
+    private static String chosen(String table, String k) { return Pm.get().app != null && new java.io.File("/data/system/settings").exists() ? Settings.get().get(table, k) : null; }
+    static boolean dark() { return Integer.toString(android.app.UiModeManager.MODE_NIGHT_YES).equals(chosen("secure", "ui_night_mode")); }
+    /** How large letters are: 1 is as they were made. Whatever is no size, or none that anybody can read, is that. */
+    private static float letters() {
+        String s = chosen("system", "font_scale");
+        try { float f = s == null ? 1 : Float.parseFloat(s); return f >= 0.25f && f <= 5 ? f : 1; } catch (NumberFormatException e) { return 1; }
+    }
     static Configuration config() {
         if (cfg != null) return cfg;
         int[] d = Sys.display();
         Configuration c = new Configuration();
         c.setToDefaults();
-        c.fontScale = 1f;
+        c.fontScale = letters();
         c.densityDpi = d[2];
         c.screenWidthDp = c.compatScreenWidthDp = d[0] * 160 / d[2];
         c.screenHeightDp = c.compatScreenHeightDp = (d[1] - Wm.barHeight()) * 160 / d[2];
@@ -188,7 +198,7 @@ public final class Boot {
         c.hardKeyboardHidden = Configuration.HARDKEYBOARDHIDDEN_YES;
         c.navigation = tv() ? Configuration.NAVIGATION_DPAD : Configuration.NAVIGATION_NONAV;
         if (tv()) c.navigationHidden = Configuration.NAVIGATIONHIDDEN_NO;
-        c.uiMode = (tv() ? Configuration.UI_MODE_TYPE_TELEVISION : Configuration.UI_MODE_TYPE_NORMAL) | Configuration.UI_MODE_NIGHT_NO;
+        c.uiMode = (tv() ? Configuration.UI_MODE_TYPE_TELEVISION : Configuration.UI_MODE_TYPE_NORMAL) | (dark() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
         c.setLocales(locales);
         c.windowConfiguration.setBounds(new Rect(0, 0, d[0], d[1]));
         c.windowConfiguration.setAppBounds(new Rect(0, 0, d[0], d[1]));

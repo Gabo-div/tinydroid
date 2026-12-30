@@ -30,7 +30,7 @@ import sun.security.jca.Providers;
 /**
  * A process for services of which an app wants several at once, each in one of its own: the pages of a browser. What they have once in a process they would take from each other
  * in a single one. Each gets a main thread, an Application, classes and native libraries (core/src/realm.rs); the platform and its services are the same for all. What goes from one
- * to another goes through parcels, to threads of whoever is asked, as between two processes.
+ * to another goes through parcels, to threads of whoever is asked, as between two processes. Tests that look at the app from outside have one, too (`beside`).
  */
 final class Realm {
     /** By number. The first one is the app itself; as long as nobody needs another one there is none. */
@@ -39,6 +39,9 @@ final class Realm {
     private static String next;
     final int n, pid;
     final String name;
+    /** Tests of another package, which it is there for; null: it belongs to the app */
+    private Probe guest;
+    /** Null until it can be asked for something */
     IApplicationThread app;
     private volatile boolean over;
     private boolean ready;
@@ -48,7 +51,7 @@ final class Realm {
     private int hands;
     private final ThreadPoolExecutor pool = new ThreadPoolExecutor(0, Integer.MAX_VALUE, 10, TimeUnit.SECONDS, new SynchronousQueue<>(), this::hand);
 
-    private Realm(int n, String name) { this.n = n; this.name = name; pid = pid(n); }
+    private Realm(int n, String name, Probe guest) { this.n = n; this.name = name; this.guest = guest; pid = pid(n); }
 
     /** The current thread is the main thread of a new one. The answer is its number. */
     private static native int begin(String name);
@@ -57,7 +60,7 @@ final class Realm {
     /** The current thread goes there. The answer is where it was. */
     static native int enter(int n);
     /** Where this was made, -1: it belongs to the system */
-    private static native int home(IBinder b);
+    static native int home(IBinder b);
     static native int pid(int n);
     /** This loads its classes. */
     private static native void own(int n, ClassLoader l);
@@ -67,25 +70,48 @@ final class Realm {
     /** The one for a process of this name, which has begun, but may not have made its Application yet. Null: it fell on the way */
     static Realm of(String name) {
         synchronized (all) {
-            if (all.isEmpty()) { Realm a = new Realm(0, Pm.get().app.applicationInfo.processName); a.app = Am.get().app; a.loader = classes(); all.add(a); }
+            first();
             Realm r = find(name);
             if (r != null) return r;
             next = name;
-            new Thread(() -> run(name), name.substring(name.indexOf(':') + 1)).start();
+            new Thread(() -> run(enroll(name, null), name), name.substring(name.indexOf(':') + 1)).start();
             boolean cut = false;
             while ((r = find(name)) == null && next != null) try { all.wait(); } catch (InterruptedException e) { cut = true; }
             if (cut) Thread.currentThread().interrupt();
             return r;
         }
     }
-    private static Realm find(String name) { for (Realm r : all) if (r != null && !r.over && r.name.equals(name)) return r; return null; }
+    private static void first() { if (all.isEmpty()) { Realm a = new Realm(0, Pm.get().app.applicationInfo.processName, null); a.app = Am.get().app; a.loader = classes(); all.add(a); } }
+    private static Realm find(String name) { for (Realm r : all) if (r != null && !r.over && r.app != null && r.guest == null && r.name.equals(name)) return r; return null; }
+    /** Tests of a package that has nothing to show run beside the app and look at it (`am instrument`). What runs already for this package ends first, as on a phone. */
+    static void beside(Probe p) {
+        new Thread(() -> {
+            int n;
+            synchronized (all) {
+                first();
+                while (stop(p.on.packageName)) try { all.wait(); } catch (InterruptedException e) { }
+                n = enroll(p.on.processName, p);
+            }
+            run(n, p.on.processName);
+        }, p.on.processName).start();
+    }
+    /** Tests of this package are to end. False: there are none any more */
+    static boolean stop(String pkg) {
+        boolean any = false;
+        synchronized (all) { for (Realm r : all) if (r != null && !r.over && r.guest != null && r.guest.on.packageName.equals(pkg)) { any = true; android.os.Process.killProcess(r.pid); } }
+        return any;
+    }
+    /** The tests that the current thread belongs to, null: it belongs to the app */
+    static Probe guest() { int n = now(); if (n == 0) return null; synchronized (all) { return all.get(n).guest; } }
     /** The class loader of the app, also while its Application is being made */
     static ClassLoader classes() { return Boot.thread.getPackageInfoNoCheck(Pm.get().app.applicationInfo, Am.compat()).getClassLoader(); }
-    static List<Realm> others() { synchronized (all) { ArrayList<Realm> l = new ArrayList<>(); for (Realm r : all) if (r != null && r.n != 0 && !r.over) l.add(r); return l; } }
+    /** What the app has besides its own */
+    static List<Realm> others() { synchronized (all) { ArrayList<Realm> l = new ArrayList<>(); for (Realm r : all) if (r != null && r.n != 0 && !r.over && r.app != null && r.guest == null) l.add(r); return l; } }
 
+    /** The current thread begins one. The answer is its number. */
+    private static int enroll(String name, Probe guest) { int n = begin(name); synchronized (all) { while (all.size() <= n) all.add(null); all.set(n, new Realm(n, name, guest)); } return n; }
     /** The main thread, from its beginning to its end */
-    private static void run(String name) {
-        int n = begin(name);
+    private static void run(int n, String name) {
         // (what is to be done before a process ends is written down in this)
         try {
             java.lang.reflect.Constructor<Runtime> k = Runtime.class.getDeclaredConstructor();
@@ -95,17 +121,18 @@ final class Realm {
             f.set(null, k.newInstance());
         } catch (ReflectiveOperationException e) { throw new RuntimeException(e); }
         Looper.prepareMainLooper();
-        Thread.setDefaultUncaughtExceptionHandler((t, e) -> { try { Log.e("AndroidRuntime", "FATAL EXCEPTION: " + t.getName() + "\nProcess: " + name + "\n" + Log.getStackTraceString(e)); } finally { Runtime.getRuntime().halt(10); } });
+        Thread.setDefaultUncaughtExceptionHandler((t, e) -> { try { Log.e("AndroidRuntime", "FATAL EXCEPTION: " + t.getName() + "\nProcess: " + name + "\n" + Log.getStackTraceString(e)); Probe g = guest(); if (g != null) g.fell(e.toString()); } finally { Runtime.getRuntime().halt(10); } });
         try { Boot.attach(n); } catch (Exception e) { throw new RuntimeException(e); }
         Looper.loop();
     }
     /** It has said that it is there, and hears what it is there for. */
     static void attached(IApplicationThread t, int n) throws RemoteException {
-        String name = next;
-        Realm r = new Realm(n, name);
+        Realm r;
+        synchronized (all) { r = all.get(n); }
+        Probe g = r.guest;
         Pm pm = Pm.get();
-        ApplicationInfo i = pm.getApplicationInfo(pm.app.packageName, 0x400 | 0x80, 0);
-        r.app = t;
+        if (g != null) g.known();
+        ApplicationInfo i = pm.getApplicationInfo(g == null ? pm.app.packageName : g.on.packageName, 0x400 | 0x80, 0);
         r.apk = ActivityThread.currentActivityThread().getPackageInfoNoCheck(i, Am.compat());
         // classes of its own: the platform would give it those that are there
         try {
@@ -126,21 +153,23 @@ final class Realm {
                 Locale l = Locale.getDefault(), show = Locale.getDefault(Locale.Category.DISPLAY), form = Locale.getDefault(Locale.Category.FORMAT);
                 TimeZone zone = TimeZone.getDefault();
                 StrictMode.VmPolicy strict = StrictMode.getVmPolicy();
+                int api = pm.app.applicationInfo.targetSdkVersion;
                 long since = android.os.Process.getStartElapsedRealtime(), up = android.os.Process.getStartUptimeMillis();
                 back = () -> {
                     Locale.setDefault(l); Locale.setDefault(Locale.Category.DISPLAY, show); Locale.setDefault(Locale.Category.FORMAT, form);
                     TimeZone.setDefault(zone);
                     StrictMode.setVmPolicy(strict);
+                    android.graphics.ImageDecoder.sApiLevel = api; android.util.UtilConfig.setThrowExceptionForUpperArrayOutOfBounds(api >= 29);
                     android.os.Process.setStartTimes(since, up);
                 };
             }
         }
         Bundle core = new Bundle();
         core.putString("time_12_24", Boot.hours());
-        t.bindApplication(name, i, ProviderInfoList.fromList(new ArrayList<>()), null, null, null, null, null, 0, false, false, false, false, new Configuration(Boot.config()), null, null, core, "unknown", null, null, new long[0]);
+        t.bindApplication(r.name, i, ProviderInfoList.fromList(new ArrayList<>()), g == null ? null : g.name, null, g == null ? null : g.args, g, g == null ? null : Sys.implement(Probe.Hand.class), 0, false, false, false, false, new Configuration(Boot.config()), null, null, core, "unknown", null, null, new long[0]);
         new Handler().post(() -> { Providers.endThreadProviderList(null); r.ready(); });
-        Log.i("tinydroid", "process " + name + " (" + r.pid + ") begins");
-        synchronized (all) { while (all.size() <= n) all.add(null); all.set(n, r); all.notifyAll(); }
+        Log.i("tinydroid", "process " + r.name + " (" + r.pid + ") begins");
+        synchronized (all) { r.app = t; all.notifyAll(); }
     }
     /** It has set what whoever begins sets for all. The app may have set that in another way: it gets it back when nobody else is about to do so. */
     private void ready() { synchronized (all) { if (ready) return; ready = true; if (--busy == 0) { back.run(); back = null; } } }
@@ -149,7 +178,10 @@ final class Realm {
     /** Nobody is in it any more. */
     private static void gone(int n) {
         Realm r;
-        synchronized (all) { r = n < all.size() ? all.get(n) : null; if (r == null) { next = null; all.notifyAll(); return; } r.over = true; }
+        synchronized (all) { r = all.get(n); }
+        if (r.guest != null) { Access.get().left(n); r.guest.gone(); r.guest = null; }
+        synchronized (all) { r.over = true; if (r.app == null) next = null; all.notifyAll(); }
+        if (r.app == null) return;
         Log.i("tinydroid", "process " + r.name + " (" + r.pid + ") has ended");
         r.ready();
         ArrayList<Far> l = new ArrayList<>();

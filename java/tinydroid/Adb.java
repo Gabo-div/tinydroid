@@ -635,7 +635,7 @@ final class Adb {
             }
             case "power": o.append("POWER MANAGER (dumpsys power)\n  mWakefulness=Awake\n  Display Power: state=ON\n"); return 0;
             case "input": o.append("INPUT MANAGER (dumpsys input)\n  Input Reader State:\n    SurfaceOrientation: ").append(Sys.display()[4]).append('\n'); return 0;
-            case "input_method": o.append("Current Input Method Manager state:\n  mInputShown=").append(Wm.get().imeHeight > 0).append('\n'); return 0;
+            case "input_method": o.append("Current Input Method Manager state:\n  mInputShown=").append(Wm.get().imeHeight > 0 || Misc.Ime.up).append('\n'); return 0;
             case "package": {
                 ArrayList<Apps.App> l = new ArrayList<>();
                 for (Apps.App x : known()) if (a.length < 3 || a[2].startsWith("-") || a[2].isEmpty() || x.pkg.equals(a[2])) l.add(x);

@@ -200,19 +200,49 @@ public final class Misc {
         private static void typing() { boolean t = (field || shown) && !away; if (t != typing) { typing = t; Sys.host("typing " + (t ? 1 : 0)); } }
         /** The keys are for somebody else (KeyEditor), whatever the app does meanwhile, or again for whoever writes text. */
         static void away(boolean on) { away = on; typing(); }
+        /** Would a phone have its keyboard on the screen now? Nobody sees one here, but tests and tools count on it. */
+        static boolean up;
+        private static boolean closing;
+        private static IBinder window;
+        /** The window that gets the focus says what it wants of the keyboard (as InputMethodManagerService takes it) */
+        private static void window(IBinder w, int f, int soft, int flags, int sdk) {
+            boolean text = (f & 2) != 0, same = w == window, first = (soft & WindowManager.LayoutParams.SOFT_INPUT_IS_FORWARD_NAVIGATION) != 0, may = sdk < 28 || (f & 3) == 3;
+            if (same && text) return;
+            window = w;
+            boolean room = (soft & WindowManager.LayoutParams.SOFT_INPUT_MASK_ADJUST) == WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE || Boot.config().isLayoutSizeAtLeast(android.content.res.Configuration.SCREENLAYOUT_SIZE_LARGE);
+            switch (soft & WindowManager.LayoutParams.SOFT_INPUT_MASK_STATE) {
+                case WindowManager.LayoutParams.SOFT_INPUT_STATE_UNSPECIFIED: if (text && room) up |= first; else if (!same && WindowManager.LayoutParams.mayUseInputMethod(flags)) up = false; break;
+                case WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN: up &= !first; break;
+                case WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN: up &= same; break;
+                case WindowManager.LayoutParams.SOFT_INPUT_STATE_VISIBLE: up |= first && may; break;
+                case WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE: up |= !same && may;
+            }
+        }
+        /** Somebody who takes this for a phone has pressed a key, and the window has not heard of it yet. True: it was for the keyboard. Back closes that (Escape is Back where nobody else
+         *  wants it), but a view may do something else with it before, as fields for a search do. */
+        static boolean takes(KeyEvent e) {
+            int k = e.getKeyCode();
+            if (k != KeyEvent.KEYCODE_BACK && k != KeyEvent.KEYCODE_ESCAPE) return false;
+            if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) closing = up;
+            if (!closing) return false;
+            for (View v : WindowManagerGlobal.getInstance().getWindowViews()) if (v.hasWindowFocus() && v.dispatchKeyEventPreIme(e)) return true;
+            if (e.getAction() == KeyEvent.ACTION_UP) { up = shown = false; Sys.host("ime 0"); typing(); }
+            return true;
+        }
         public List<InputMethodInfo> getInputMethodList(int u) { return new ArrayList<>(); }
         public List<InputMethodInfo> getEnabledInputMethodList(int u) { return new ArrayList<>(); }
         public InputBindResult startInputOrWindowGainedFocus(int reason, IInputMethodClient c, IBinder w, int f, int soft, int wf, EditorInfo a, IInputContext x, int miss, int sdk) {
             // who takes no text gets keys. Views of games often say that they take some, but not that they are a field for it (2: IS_TEXT_EDITOR)
             // an input method that works on something for another field has to forget it
             if (a != null && half) { half = false; if (typing) Sys.host("typing 1"); }
+            window(w, f, soft, wf, sdk);
             if (a != null) { ic = x; ei = a; field = x != null && a.inputType != 0 && (f & 2) != 0; shown &= x != null && a.inputType != 0; typing(); }
             if (c != null && client != c.asBinder()) { client = c.asBinder(); try { c.setActive(true, false); } catch (RemoteException e) { } }
             if (a == null || a.inputType == 0) Sys.host("ime 0");
             return new InputBindResult(InputBindResult.ResultCode.SUCCESS_WAITING_IME_SESSION, null, null, "tinydroid/.Ime", 1, null);
         }
-        public boolean showSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { if (!away) Sys.host("ime 1"); shown = true; typing(); if (r != null) r.send(2, null); return true; }
-        public boolean hideSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { Sys.host("ime 0"); shown = false; typing(); if (r != null) r.send(3, null); return true; }
+        public boolean showSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { if (!away) Sys.host("ime 1"); shown = up = true; typing(); if (r != null) r.send(2, null); return true; }
+        public boolean hideSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { Sys.host("ime 0"); shown = up = false; typing(); if (r != null) r.send(3, null); return true; }
         static boolean commit(String s) { half = false; if (ic == null) return false; try { ic.commitText(s, 1); return true; } catch (RemoteException e) { return false; } }
         private static boolean half;
         static void compose(String s) { if (ic == null || s.isEmpty() && !half) return; half = !s.isEmpty(); try { ic.setComposingText(s, 1); if (!half) ic.finishComposingText(); } catch (RemoteException e) { } }

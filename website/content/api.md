@@ -185,6 +185,7 @@ The port is open to this computer only, and it does not ask for a key. If an adb
 
 - One app is alive at a time, and every app gets a new process. `adb` stays connected over that. A plain `adb logcat` goes on with the next app, and so do the ports of `forward` and `reverse`. An open shell ends, and so does `logcat | grep` inside the device: filter on the computer instead.
 - The log begins anew with each app. `logcat -d` shows the lines of the app that is in front now.
+- Nobody sees a keyboard on the screen. It counts as open after a tap into a field all the same, so the first `input keyevent BACK` closes it and does nothing else. `dumpsys input_method` says `mInputShown=true` until then.
 - `pidof` and `ps` give every app the same number, 4321.
 - The device announces one processor, `arm64-v8a`.
 - `wm size` and `wm density` only tell what is there. Choose the screen with `--size` and `--dpi`.

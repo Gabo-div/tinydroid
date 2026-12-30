@@ -13,6 +13,8 @@ impl Machine { pub fn robot(&mut self) -> Result<Robot<'_>, String> { match refu
 impl Robot<'_> {
     pub fn touch(&mut self, action: i32, x: f32, y: f32) { self.0.touch(action, x, y) }
     pub fn key(&mut self, action: i32, code: i32) { self.0.stroke(action, code, 0) }
+    /// For whoever takes this for a phone, where Back closes the keyboard on the screen first (Wm.PHONE)
+    pub fn press(&mut self, action: i32, code: i32) { self.0.stroke(action, code, 1 << 30) }
     /// As if somebody at the window had pressed it, with what this key does in the app: for the tests of that
     pub fn board(&mut self, action: i32, code: i32, meta: i32) { self.0.key(action, code, meta) }
     pub fn text(&mut self, s: &str) { self.0.text(s) }

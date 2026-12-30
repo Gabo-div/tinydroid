@@ -96,6 +96,8 @@ Android Studio, Gradle, Flutter and React Native find the device as soon as `adb
 
 Every app gets a new process of Tinydroid. `adb` stays connected over that, and `adb logcat` goes on with the lines of the next app, so it can be started before the app, as `flutter run` does it. So do the ports of `forward` and `reverse`, `screenrecord`, and the picture on another screen. What else is open ends when the app changes: a shell somebody types into, what it has started with `&`, `logcat | grep` inside the device (filter on the computer instead: `adb logcat | grep`), and other connections through a forwarded port.
 
+Nobody sees a keyboard on the screen, but for `adb` and for tests there is one where a phone has it: after a tap into a field, the first `input keyevent BACK` closes it and does nothing else. `dumpsys input_method` says `mInputShown=true` until then.
+
 There is no debugger (JDWP) yet: "Run" in Android Studio works, "Debug" does not.
 
 The port is open to this computer only, and it does not ask for a key. The shell is that of a phone from the shop: it has no root. Only `run-as` does more than there: it opens the data of every app that is installed.

@@ -424,7 +424,7 @@ async fn input(cx: &Cx, a: &[String], fd: &Fds) -> i32 {
     while cx.vm().ext.fw.pkg.is_empty() && cx.vm().host.now() < end && !cx.leaving() { cx.sleep(10 * MS).await; }
     if let Some(e) = crate::robot::refused(cx.vm()) { fd.e.write(cx, format!("input: {e}\n").as_bytes()).await; return 1; }
     let touch = |k: i32, x: f32, y: f32| if let Ok(mut r) = cx.m().robot() { r.touch(k, x, y); };
-    let key = |k: i32, c: i32| if let Ok(mut r) = cx.m().robot() { r.key(k, c); };
+    let key = |k: i32, c: i32| if let Ok(mut r) = cx.m().robot() { r.press(k, c); };
     match (a.get(k).map_or("", |x| x), v.len()) {
         ("tap", 2..) => { touch(0, v[0], v[1]); cx.sleep(40 * MS).await; touch(1, v[0], v[1]); }
         ("press", _) | ("roll", _) => { key(0, 23); key(1, 23); }

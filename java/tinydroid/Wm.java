@@ -527,14 +527,18 @@ public abstract class Wm extends IWindowManager.Stub {
         if (early.isEmpty()) { since = SystemClock.uptimeMillis(); new Handler(Boot.looper).postDelayed(turn, 20); }
         early.add(() -> pressed(action, key, down, time, meta));
     }
+    /** With what is held down stands this if the key does not come from somebody who sits here, but from a tool that takes this for a phone (Robot::press) */
+    static final int PHONE = 1 << 30;
     private void pressed(int action, int key, long down, long time, int meta) {
         long[] h = held.get(key);
         if (action == 0) { if (h == null) held.put(key, h = new long[] { down, 0 }); else h[1]++; } else held.remove(key);
         if (h != null) down = h[0];
         if (focus == null) { if (key == KeyEvent.KEYCODE_BACK && action == 1) Atm.get().backFallback(); return; }
-        KeyEvent e = new KeyEvent(down, time, action, key, action == 0 ? (int) h[1] : 0, meta, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD);
-        Sys.send(focus.in, e);
+        KeyEvent e = new KeyEvent(down, time, action, key, action == 0 ? (int) h[1] : 0, meta & ~PHONE, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD);
+        if ((meta & PHONE) == 0 || !board(e)) Sys.send(focus.in, e);
     }
+    /** Is it for the keyboard? That one hears keys before the window does, unless this is one that lies above it and takes no text: a question. */
+    private boolean board(KeyEvent e) { return WindowManager.LayoutParams.mayUseInputMethod(focus.a.flags) && Misc.Ime.takes(e); }
     /** An event that somebody has made: a test. It goes where one from the machine would, as it is. Mode 0: nobody waits for what comes of it. */
     boolean inject(InputEvent e, int mode) {
         Handler h = new Handler(Boot.looper);
@@ -554,7 +558,8 @@ public abstract class Wm extends IWindowManager.Stub {
             if (focus == null) return false;
             int meta = c == k.getKeyCode() ? k.getMetaState() : k.getMetaState() & ~KeyEvent.META_META_MASK;
             // whatever it says of itself, it comes from no real keyboard
-            return Sys.send(focus.in, KeyEvent.obtain(k.getDownTime(), k.getEventTime(), k.getAction(), c, k.getRepeatCount(), meta, KeyCharacterMap.VIRTUAL_KEYBOARD, k.getScanCode(), k.getFlags(), k.getSource(), k.getDisplayId(), k.getCharacters()));
+            k = KeyEvent.obtain(k.getDownTime(), k.getEventTime(), k.getAction(), c, k.getRepeatCount(), meta, KeyCharacterMap.VIRTUAL_KEYBOARD, k.getScanCode(), k.getFlags(), k.getSource(), k.getDisplayId(), k.getCharacters());
+            return board(k) || Sys.send(focus.in, k);
         }
         MotionEvent m = (MotionEvent) e;
         int a = m.getActionMasked();

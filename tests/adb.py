@@ -209,10 +209,15 @@ def hands(d):
         t = {x.get('text'): x for x in XML.fromstring(d.out('cat /sdcard/x.xml')).iter('node')}
         d.ok(f'{n}what is on the screen', {'pressed 3', 'a b'} <= set(t) and t['pressed 3'].get('package') == p, list(t))
         d.like(f'{n}its views', 'android.widget.EditText', d.out('dumpsys activity top'))
+        # nobody sees a keyboard here, but whoever takes this for a phone closes it with Back
+        up = lambda: (d.out('dumpsys input_method | grep -o mInputShown=.*'), bool(d.front(p))); d.eq(f'{n}who writes has a keyboard', up(), ('mInputShown=true', True)); d.sh('input keyevent 4'); d.eq(f'{n}Back closes it, and nothing else', up(), ('mInputShown=false', True)); d.sh('input tap 200 540; input keyevent 111'); d.eq(f'{n}so does Escape', up(), ('mInputShown=false', True))
         d.says(f'{n}monkey: events', 0, '^Events injected: 60$', 'shell', f'monkey -p {p} -s 7 --throttle 5 60')
+        d.sh('input tap 200 540')
         d.sh(f'am start -n {p}/id.tinydroid.dev.Main --es do ask'); d.ok(f'{n}the question is there', d.until(asks), d.out('dumpsys window'))
+        d.sh('input keyevent 4'); d.eq(f'{n}it lies above the keyboard, and Back takes neither away', (bool(asks()), up()[0]), (True, 'mInputShown=true'))
         d.out('uiautomator dump /sdcard/x.xml'); b = [x.get('bounds') for x in XML.fromstring(d.out('cat /sdcard/x.xml')).iter('node') if x.get('text', '').upper() == 'ALLOW']
         x = [int(v) for v in re.findall(r'\d+', b[0])] if b else [0] * 4; d.says(f'{n}a question above the app', 0, '^$', 'shell', f'input tap {(x[0] + x[2]) // 2} {(x[1] + x[3]) // 2}'); d.hears(f'{n}and its answer', '^allowed true$')
+        d.open(p); d.sh('input keyevent 4'); d.ok(f'{n}without a keyboard Back goes back', d.front(HOME), d.out('dumpsys window'))
     # what comes while the device goes over to another app is not lost
     d.sh('input keyevent HOME'); d.says('a command between two apps', 0, '^Starting: ', 'shell', f'am start -n {REL}/id.tinydroid.dev.Main'); d.ok('and it is done', d.front(REL), d.out('dumpsys window'))
     d.says('monkey that only opens an app', 0, '^Events injected: 1$', 'shell', f'monkey -p {DEV} -c android.intent.category.LAUNCHER 1'); d.ok('and it is there', d.front(DEV), d.out('dumpsys window')); d.eq('a picture', d.picture()[:2], (720, 1280))
@@ -305,7 +310,7 @@ def beside(d):
     with serves('-e secret s3cr3t') as h:
         d.eq('word for word', h[1](), 'INSTRUMENTATION_STATUS: ready=beside.sock\nINSTRUMENTATION_STATUS: secret=s3cr3t\nINSTRUMENTATION_STATUS_CODE: 2\n'); d.ok('nobody else hears that', 's3cr3t' not in d.out('logcat -d'), d.out('logcat -d | grep s3cr3t'))
         d.eq('whoever comes from adb is the shell', ask('who'), '2000 2000'); p = d.out(f'pidof {H}'); d.ok('a process of its own', p.isdigit() and p != '4321', p); d.eq('and it knows that', ask('process'), f'{p} {H} {H} {H} Application'); d.like('ps', f'^u0_a85 +{p} .* {H}$', d.out('ps -A'))
-        d.eq('eyes', ask('tree'), f'{DEV}|Dev|PRESS|pressed 1'); d.eq('fingers', ask('tap 200 200'), 'true'); d.hears('and the app feels them', '^pressed 2$'); d.eq('it writes', ask('write a b'), 'true'); d.eq('and sees that', ask('tree'), f'{DEV}|Dev|PRESS|pressed 2|a b'); d.eq('a picture', ask('picture'), '720x1280'); d.eq('a lot to say', len(ask('much 700000')), 700000)
+        d.eq('eyes', ask('tree'), f'{DEV}|Dev|PRESS|pressed 1'); d.eq('fingers', ask('tap 200 200'), 'true'); d.hears('and the app feels them', '^pressed 2$'); d.eq('it writes', ask('write a b'), 'true'); d.eq('and sees that', ask('tree'), f'{DEV}|Dev|PRESS|pressed 2|a b'); d.eq('Back is for the keyboard first', (ask('tap 200 540'), ask('key 4'), ask('tree')), ('true', 'true', f'{DEV}|Dev|PRESS|pressed 2|a b')); d.eq('a picture', ask('picture'), '720x1280'); d.eq('a lot to say', len(ask('much 700000')), 700000)
         # another computer asks a lot meanwhile: everybody hears his own answers, and no others
         two = lambda *a: subprocess.run([d.adb, *a], env=d.env | {'ANDROID_ADB_SERVER_PORT': str(d.port + 8001)}, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60).stdout
         two('connect', d.name); d.eq('somebody else', two('-s', d.name, 'shell', 'i=0; while [ $i -lt 99 ]; do am get-current-user; i=$((i+1)); done').split(), ['0'] * 99); two('kill-server'); d.ok('that was not for it', h[0].poll() is None and h[1]().count('\n') == 3, h[1]())

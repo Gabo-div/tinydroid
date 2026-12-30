@@ -2,7 +2,7 @@
 # adb.sh <tinydroid binary> <image>: drive Tinydroid with Google's own adb client. ADB=<client>, APPS=<folder with F-Droid APKs>
 # RUN=<command that starts the binary with --data D and more arguments> replaces the plain start, for Wine
 BIN=$(realpath "$1"); IMG=$(realpath "$2"); ADB=${ADB:-${TOOLS:-$HOME/tinydroid-tools}/platform-tools/adb}; APPS=${APPS:-${TOOLS:-$HOME/tinydroid-tools}/fdroid}
-cd "$(dirname "$0")/.."; export TOOLS=${TOOLS:-$HOME/tinydroid-tools}
+cd "$(dirname "$0")/.."; export TOOLS=${TOOLS:-$HOME/tinydroid-tools} RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 export ANDROID_ADB_SERVER_PORT=${ANDROID_ADB_SERVER_PORT:-15037} HOME=${ADBHOME:-/tmp/adbhome} ANDROID_ADB_LOG_PATH=${ADBHOME:-/tmp/adbhome}/log
 mkdir -p $HOME
 P=${PORT:-6200}; D=$(mktemp -d); N=0; F=0

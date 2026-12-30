@@ -296,14 +296,18 @@ pub fn register(n: &mut Nats) {
     n.n("writeBytes", |vm, a| { let p = part(vm, a.r(2), a.i(3), a.i(4))?; do_write(vm, "write", fd_int(vm, a.r(1)), p, a.i(4), None) });
     n.n("pwriteBytes", |vm, a| { let p = part(vm, a.r(2), a.i(3), a.i(4))?; do_write(vm, "pwrite", fd_int(vm, a.r(1)), p, a.i(4), Some(a.j(5) as u64)) });
     // (fd, buffer, offset, count, flags, address, port)
+    /// MSG_DONTWAIT: for this once nobody waits, whatever holds for the socket
+    fn at_once(vm: &mut Vm, name: &str, flags: i32, r: NRes) -> NRes { if flags & 0x40 == 0 || !matches!(r, Err(Trap::Block(_))) { return r; } vm.t().wake_at = u64::MAX; errno(vm, name, EAGAIN) }
     n.n("sendtoBytes(Ljava/io/FileDescriptor;Ljava/lang/Object;IIILjava/net/InetAddress;I)I", |vm, a| {
         let p = part(vm, a.r(2), a.i(3), a.i(4))?;
         let fd = fd_int(vm, a.r(1));
         if a.r(6) != 0 { if let Ok(f) = vm.ext.files.get(fd) { if let FKind::Net(h) = f.borrow().kind { let ip = inet_bytes(vm, a.r(6)); let b = unsafe { std::slice::from_raw_parts(p, a.i(4).max(0) as usize) }; return match vm.host.net_send(h, b, Some((&ip, a.u(7) as u16))) { Ok(n) => Ok(n as u64), Err(e) => errno(vm, "sendto", e) }; } } }
-        do_write(vm, "sendto", fd, p, a.i(4), None)
+        let r = do_write(vm, "sendto", fd, p, a.i(4), None);
+        at_once(vm, "sendto", a.i(5), r)
     });
-    n.n("sendtoBytes(Ljava/io/FileDescriptor;Ljava/lang/Object;IIILjava/net/SocketAddress;)I", |vm, a| { let p = part(vm, a.r(2), a.i(3), a.i(4))?; do_write(vm, "sendto", fd_int(vm, a.r(1)), p, a.i(4), None) });
-    n.n("recvfromBytes", |vm, a| {
+    n.n("sendtoBytes(Ljava/io/FileDescriptor;Ljava/lang/Object;IIILjava/net/SocketAddress;)I", |vm, a| { let p = part(vm, a.r(2), a.i(3), a.i(4))?; let r = do_write(vm, "sendto", fd_int(vm, a.r(1)), p, a.i(4), None); at_once(vm, "sendto", a.i(5), r) });
+    n.n("recvfromBytes", |vm, a| { let r = received(vm, a); at_once(vm, "recvfrom", a.i(5), r) });
+    fn received(vm: &mut Vm, a: A) -> NRes {
         let p = part(vm, a.r(2), a.i(3), a.i(4))?;
         let fd = fd_int(vm, a.r(1));
         if a.r(6) != 0 { if let Ok(f) = vm.ext.files.get(fd) { let nb = f.borrow().flags & O_NONBLOCK != 0; if let FKind::Net(h) = f.borrow().kind {
@@ -315,7 +319,7 @@ pub fn register(n: &mut Nats) {
             };
         } } }
         do_read(vm, "recvfrom", fd, p, a.i(4), None)
-    });
+    }
     fn vectors(vm: &mut Vm, a: A, w: bool) -> NRes {
         // (fd, buffers, offsets, byte counts): one after the other, stop at the first short one
         let (bs, os, cs) = (a.r(2), a.r(3), a.r(4));
@@ -657,7 +661,7 @@ pub fn register(n: &mut Nats) {
     }
     n.n("writeba_native", |vm, a| { let b = vm.cut(a.r(1), a.u(2), a.u(3))?.to_vec(); let fd = fd_int(vm, a.r(4)); send(vm, a.r(0), fd, &b) });
     n.n("write_native", |vm, a| { let fd = fd_int(vm, a.r(2)); send(vm, a.r(0), fd, &[a.u(1) as u8]) });
-    n.n("getPeerCredentials_native", |vm, _| { let c = vm.boot("Landroid/net/Credentials;"); let o = vm.heap.new_obj(c); let m = vm.method(c, "<init>", "(III)V"); let u = vm.ext.app_uid as u32; Err(Trap::call(m, &[o, 4321, u, u]).then(|_, st, _| Ok(st[0] as u64), &[o], 1)) });
+    n.n("getPeerCredentials_native", |vm, a| { let c = vm.boot("Landroid/net/Credentials;"); let o = vm.heap.new_obj(c); let m = vm.method(c, "<init>", "(III)V"); let (p, u) = if vm.ext.files.unix_shell(fd_int(vm, a.r(1))) { (1, crate::adb::SHELL) } else { (4321, vm.ext.app_uid as u32) }; Err(Trap::call(m, &[o, p, u, u]).then(|_, st, _| Ok(st[0] as u64), &[o], 1)) });
 
     // ---- java.io ----
     n.class("Ljava/io/FileDescriptor;");

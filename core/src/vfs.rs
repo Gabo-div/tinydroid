@@ -772,21 +772,23 @@ impl Files {
         *d.name.borrow_mut() = name.to_vec();
         Ok(())
     }
-    pub fn unix_connect(&mut self, fd: i32, name: &[u8]) -> Result<(), i32> {
+    pub fn unix_connect(&mut self, fd: i32, name: &[u8]) -> Result<(), i32> { self.unix_call(fd, name, false) }
+    /// `shell`: it is not the app that calls, but somebody at the other end of adb
+    pub fn unix_call(&mut self, fd: i32, name: &[u8], shell: bool) -> Result<(), i32> {
         self.door(fd)?;
         let key = match self.unix_path(name) { Some(p) => { self.stat(&p, true)?; self.real(&p).into_bytes() } None => name.to_vec() };
-        let (kind, name) = self.unix_dial(&key).ok_or(111)?;
+        let (kind, name) = self.unix_dial(&key, shell).ok_or(111)?;
         let f = self.get(fd)?;
         let mut f = f.borrow_mut();
         (f.kind, f.path) = (kind, format!("unix 1{name}"));
         Ok(())
     }
     /// Our end of a new connection to who has this name, and its name as it was said
-    fn unix_dial(&mut self, key: &[u8]) -> Option<(FKind, String)> {
+    fn unix_dial(&mut self, key: &[u8], shell: bool) -> Option<(FKind, String)> {
         let d = self.unix.get(key)?.upgrade()?;
         let (x, y): (Queue, Queue) = Default::default();
         let name = String::from_utf8_lossy(&d.name.borrow()).into_owned();
-        d.wait.borrow_mut().push_back((FKind::Chan(Some(x.clone()), Some(y.clone())), format!("unix 0{name}")));
+        d.wait.borrow_mut().push_back((FKind::Chan(Some(x.clone()), Some(y.clone())), format!("unix {}{name}", if shell { 2 } else { 0 })));
         self.stirred = true;
         Some((FKind::Chan(Some(y), Some(x)), name))
     }
@@ -797,10 +799,12 @@ impl Files {
         if f.path.starts_with("tcp ") { return None; }
         match &f.kind {
             FKind::Unix(d) => Some(d.name.borrow().clone()),
-            FKind::Chan(..) => Some(f.path.strip_prefix(if peer { "unix 1" } else { "unix 0" }).unwrap_or("").into()),
+            FKind::Chan(..) => Some(if peer { f.path.strip_prefix("unix 1") } else { f.path.strip_prefix("unix 0").or(f.path.strip_prefix("unix 2")) }.unwrap_or("").into()),
             _ => None,
         }
     }
+    /// Is it the shell that has called here?
+    pub fn unix_shell(&self, fd: i32) -> bool { self.get(fd).is_ok_and(|f| f.borrow().path.starts_with("unix 2")) }
     /// Ok(None): nobody is there yet
     pub fn unix_accept(&mut self, fd: i32, flags: i32) -> Result<Option<i32>, i32> {
         let k = self.door(fd)?.next();
@@ -888,7 +892,7 @@ impl Files {
         Some(d)
     }
     /// Somebody in another process connects to this name; for one of the internet it says between whom the connection is, as `Door::next` has it. Our end of it
-    pub fn call(&mut self, name: &str) -> Option<FKind> { match end(name, true) { Some(from) => self.dial(&from, &end(name, false)?), None => self.unix_dial(name.as_bytes()).map(|x| x.0) } }
+    pub fn call(&mut self, name: &str) -> Option<FKind> { match end(name, true) { Some(from) => self.dial(&from, &end(name, false)?), None => self.unix_dial(name.as_bytes(), false).map(|x| x.0) } }
     /// What takes the place of a connection that is about to be closed: it has ended. Who waits for it sees that, and nobody else gets its number meanwhile.
     pub fn over() -> Fd { Rc::new(RefCell::new(OpenFile { kind: FKind::Chan(Some(Default::default()), None), pos: 0, flags: 2, path: String::new() })) }
     /// Those that somebody of this realm has opened and nobody has closed

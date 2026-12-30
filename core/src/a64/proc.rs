@@ -964,6 +964,8 @@ fn folder(vm: &mut Vm, p: &str) -> Option<Vec<String>> {
         "/dev/pts" => return Some(vm.ext.files.terminals()),
         _ => {}
     }
+    // (what a shell has let go on beside itself)
+    if p.strip_prefix("/proc/").is_some_and(|n| crate::adb::exec::asides(vm).any(|a| a.pid().to_string() == n)) { return Some(crate::adb::exec::FILES.map(String::from).into()); }
     let part = p.strip_prefix("/proc/self/task/").map(|t| t.parse().is_ok_and(|t: usize| vm.threads.get(t).is_some_and(|t| t.is_some())));
     let q = if part == Some(true) { "/proc/self".into() } else { first(vm, p) };
     let mut v: Vec<String> = vec![];
@@ -971,7 +973,7 @@ fn folder(vm: &mut Vm, p: &str) -> Option<Vec<String>> {
     if v.is_empty() { return None; }
     match p {
         "/dev" => v.extend(["pts".into(), ASHMEM[5..].into()]),
-        "/proc" => v.push(super::child::me(vm).to_string()),
+        "/proc" => { v.push(super::child::me(vm).to_string()); v.extend(crate::adb::exec::asides(vm).map(|a| a.pid().to_string())); }
         CPUS => v.extend((1..crate::fw::os::cores(vm)).map(|i| format!("cpu{i}"))),
         // (a thread has no threads)
         _ if part.is_some() => v.retain(|n| n != "task"),
@@ -1102,7 +1104,8 @@ fn proc_file(vm: &mut Vm, p: &str) -> Option<Vec<u8>> {
         "/proc/version" => b"Linux version 5.4.0-tinydroid (tinydroid@tinydroid) #1 SMP PREEMPT\n".to_vec(),
         "/proc/stat" => b"cpu  100 0 100 1000 0 0 0 0 0 0\ncpu0 100 0 100 1000 0 0 0 0 0 0\nintr 0\nctxt 0\nbtime 0\nprocesses 100\nprocs_running 1\nprocs_blocked 0\n".to_vec(),
         "/proc/loadavg" => b"0.10 0.10 0.10 1/100 4321\n".to_vec(),
-        "/proc/uptime" => format!("{} {}\n", vm.host.now() / 1_000_000_000, vm.host.now() / 1_000_000_000).into_bytes(),
+        "/proc/uptime" => { let t = vm.host.now() / 10_000_000; format!("{0}.{1:02} {0}.{1:02}\n", t / 100, t % 100).into_bytes() }
+        "/proc/net/unix" if vm.ext.files.watch.shell.get() => crate::adb::sockets(vm).into_bytes(),
         "/proc/net/tcp" | "/proc/net/tcp6" | "/proc/net/unix" | "/proc/net/arp" | "/proc/net/route" => b"\n".to_vec(),
         // where storage is: file pickers look for more of it here
         "/proc/mounts" | "/proc/self/mounts" => MOUNTS.iter().map(|(d, p, t, o)| format!("{d} {p} {t} {o} 0 0\n")).collect::<String>().into_bytes(),
@@ -1116,7 +1119,7 @@ fn proc_file(vm: &mut Vm, p: &str) -> Option<Vec<u8>> {
         "/proc/sys/kernel/pid_max" => b"4194304\n".to_vec(),
         "/sys/devices/system/cpu/possible" | "/sys/devices/system/cpu/present" | "/sys/devices/system/cpu/online" => format!("0-{}\n", crate::fw::os::cores(vm) - 1).into_bytes(),
         p if p.starts_with(CPUS) && MADE.contains(&&*first(vm, p)) => if p.ends_with("min_freq") { b"300000\n".to_vec() } else { b"1800000\n".to_vec() },
-        _ => return None,
+        _ => { let (n, what) = p.strip_prefix("/proc/")?.split_once('/')?; return crate::adb::exec::file(vm, n, what); }
     })
 }
 /// fcntl(2), but for the question whose lock it is. A command that no kernel has is an error: there are libraries that find out with one what is open there.

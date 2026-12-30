@@ -165,6 +165,7 @@ fn linked(o: &mut Opt) -> bool {
 }
 /// Start over in the same process with another app. Nothing of the old one stays in memory.
 fn become_(open: &str, script: &str, age: f64, keep: Option<String>, m: &mut Machine, adb: &mut Option<adb::Adb>, talk: &mut Option<console::Talk>) -> ! {
+    if let Some(a) = adb { a.answer(m); }
     tinydroid_core::hands::halt();
     if let Some(t) = talk { t.leave(); }
     let mut v: Vec<String> = ["--open", open, "--script", script, "--age"].iter().map(|x| x.to_string()).collect();
@@ -172,7 +173,7 @@ fn become_(open: &str, script: &str, age: f64, keep: Option<String>, m: &mut Mac
     let mut a = std::env::args().skip(1);
     while let Some(x) = a.next() { if ["--open", "--script", "--age", "--fds", "--adb-fds"].contains(&x.as_str()) { a.next(); } else if x == "--link" { break; } else { v.push(x); } }
     if let Some(k) = keep { v.push("--fds".into()); v.push(k); }
-    if let Some(a) = adb { a.finish(m); v.push("--adb-fds".into()); v.push(a.keep()); }
+    if let Some(a) = adb { a.finish(m); v.push("--adb-fds".into()); v.push(a.keep(m)); }
     leave(m);
     os::again(&v)
 }
@@ -182,7 +183,7 @@ const SAY: &str = "TINYDROID_SAY";
 fn leave(m: &mut Machine) {
     // an app that closes at once has often said why: that can be read for as long as it wanted
     if let (Some((t, at)), false, false) = (&m.vm.ext.fw.ui.toast, m.vm.ext.fw.pkg == "id.tinydroid.home", std::env::var_os(SAY).is_some()) { std::env::set_var(SAY, format!("{} {}", at.saturating_sub(m.vm.host.now()) / 1_000_000, t.replace('\0', "").chars().take(500).collect::<String>())); }
-    tinydroid_core::adb::exec::end(&mut m.vm); card::end(); web::end(); m.vm.ext.files.fs.sync(); tally::keep(m); std::env::set_var("TINYDROID_WROTE", disk::keep());
+    tinydroid_core::adb::exec::end(m); card::end(); web::end(); m.vm.ext.files.fs.sync(); tally::keep(m); std::env::set_var("TINYDROID_WROTE", disk::keep());
 }
 /// How much went to the disk
 fn wrote() -> String { format!("written to the disk: {:.1} MB; only in RAM: {:.1} MB", os::written() as f64 / 1048576., disk::ram() as f64 / 1048576.) }
@@ -937,10 +938,11 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
     }
     let go = |to: &str, m: &mut Machine, adb: &mut Option<adb::Adb>| -> ! {
         let from = w::ms();
+        if let Some(a) = adb { a.answer(m); }
         tinydroid_core::hands::halt();
         let mut v = vec!["--open".to_string(), to.into(), "--age".into(), t0.elapsed().as_secs_f64().to_string()];
         v.extend(same());
-        if let Some(a) = adb { a.finish(m); v.push("--adb-fds".into()); v.push(a.keep()); }
+        if let Some(a) = adb { a.finish(m); v.push("--adb-fds".into()); v.push(a.keep(m)); }
         leave(m);
         tally::next(m, apk(to));
         std::env::set_var("TINYDROID_LEFT", format!("{from} {}", w::ms()));

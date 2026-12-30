@@ -81,14 +81,16 @@ Android Studio, Gradle, Flutter and React Native find the device as soon as `adb
 |---|---|
 | Files | `push`, `pull`, `run-as` for debuggable apps |
 | Packages | `install`, `install-multiple`, `uninstall`, `pm`, `cmd package` |
-| Tests | `am instrument`, if the test is signed with the same key as the app |
+| Tests | `am instrument`, if the test is signed with the same key as the app. A helper that tests nobody but itself and works with `UiAutomation`, as tools bring one along, runs beside the app in front |
 | Input and views | `input`, `monkey`, `uiautomator dump`, `UiAutomation`, for debuggable apps |
 | Ports | `forward` and `reverse`. As in the official emulator, an app reaches the computer as `10.0.2.2`, and a name server that runs on the computer itself as `10.0.2.3` |
-| Looking | `logcat`, `dumpsys`, `screencap`, `settings`, `wm`, `top`, and about a hundred Unix commands |
+| Looking | `logcat`, `dumpsys`, `screencap`, `screenrecord`, `top`, and about a hundred Unix commands |
+| Settings | `settings`, `wm`, `svc power stayon`, `cmd uimode night yes` for the dark theme, `cmd clipboard` |
+| On another screen | tools that bring version 4 of the server of scrcpy along, such as the device panel of T3 Code. They get the picture, and send taps, keys and text. There is no sound |
 
-`screencap` leaves windows black that forbid pictures, as on a phone.
+`screencap`, `screenrecord` and tools that show the screen leave windows black that forbid pictures, as on a phone. They work with every app; what they send to it is for debuggable apps only.
 
-Every app gets a new process of Tinydroid. `adb` stays connected over that, and `adb logcat` goes on with the lines of the next app, so it can be started before the app, as `flutter run` does it. So do the ports of `forward` and `reverse`. What else is open ends when the app changes: a shell somebody types into, `logcat | grep` inside the device (filter on the computer instead: `adb logcat | grep`), and connections through a forwarded port.
+Every app gets a new process of Tinydroid. `adb` stays connected over that, and `adb logcat` goes on with the lines of the next app, so it can be started before the app, as `flutter run` does it. So do the ports of `forward` and `reverse`, `screenrecord`, and the picture on another screen. What else is open ends when the app changes: a shell somebody types into, what it has started with `&`, `logcat | grep` inside the device (filter on the computer instead: `adb logcat | grep`), and other connections through a forwarded port.
 
 There is no debugger (JDWP) yet: "Run" in Android Studio works, "Debug" does not.
 

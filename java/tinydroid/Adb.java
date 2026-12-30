@@ -26,7 +26,9 @@ final class Adb {
         catch (Throwable t) { x.e.append("\nException occurred while executing '").append(p.length > 2 ? p[2] : p[1]).append("':\n").append(Log.getStackTraceString(t)); r = 255; }
         if (!x.later) x.done(r);
     }
-    private void done(int r) { Sys.adb(id, r, o.toString(), e.toString()); }
+    void done(int r) { Sys.adb(id, r, o.toString(), e.toString()); }
+    /** A part of the answer, for somebody who waits for more */
+    void tell(byte[] b) { Sys.adb(id, b); }
     private int fail(String s) { e.append(s).append('\n'); return 1; }
 
     private int go(String[] a) throws Exception {
@@ -36,15 +38,43 @@ final class Adb {
             case "settings": return settings(a);
             case "monkey": return monkey(a);
             case "dumpsys": return dump(a);
-            case "svc": return a.length > 1 && (a[1].equals("wifi") || a[1].equals("data") || a[1].equals("power")) ? fail("svc: " + a[1] + " is up to the computer that Tinydroid runs on") : fail("Available commands:\n    power\n    data\n    wifi");
+            case "svc":
+                // it never sleeps, whatever is chosen
+                if (a.length == 4 && a[1].equals("power") && a[2].equals("stayon") && (a[3].equals("true") || a[3].equals("false"))) { Settings.get().put("global", "stay_on_while_plugged_in", a[3].equals("true") ? "7" : "0"); return 0; }
+                return a.length > 1 && (a[1].equals("wifi") || a[1].equals("data") || a[1].equals("power")) ? fail("svc: " + a[1] + " is up to the computer that Tinydroid runs on") : fail("Available commands:\n    power\n    data\n    wifi");
             case "ime": o.append("tinydroid/.Ime\n"); return 0;
             case "appops": return ops(a);
+            case "uimode": return night(a);
+            case "clipboard": return clipboard(a);
             case "content": Sys.caller(android.os.Process.SHELL_UID); try { return content(a); } finally { Sys.caller(0); }
             case "uiautomator": return look(a);
+            case "kill": android.os.Process.sendSignal(Integer.parseInt(a[1]), Integer.parseInt(a[2])); return 0;
             default: return fail(a[0] + ": not in Tinydroid");
         }
     }
     static String shown(Intent i) { return i.toString(); }
+    /** Dark or light, for everything. It does not turn dark by itself: where this device stands nobody knows, and when the sun sets there. */
+    private int night(String[] a) {
+        if (a.length < 2 || !a[1].equals("night")) { o.append("UiModeManager service (uimode) commands:\n  help\n    Print this help text.\n  night [yes|no]\n    Set or read night mode.\n"); return a.length > 1 && a[1].equals("help") ? 0 : 255; }
+        if (a.length > 2) {
+            if (!a[2].equals("yes") && !a[2].equals("no")) return fail("Error: mode must be 'yes' or 'no'") + 254;
+            Settings.get().put("secure", "ui_night_mode", Integer.toString(a[2].equals("yes") ? UiModeManager.MODE_NIGHT_YES : UiModeManager.MODE_NIGHT_NO));
+        }
+        o.append("Night mode: ").append(Boot.dark() ? "yes" : "no").append('\n');
+        return 0;
+    }
+    /** The text that was copied last. Whoever may not read the app in front may not read this either: it may come from there. */
+    private int clipboard(String[] a) throws RemoteException {
+        String no = Sys.robot(), c = a.length > 2 && a[2].equals("text") ? a[1] : "";
+        if (no != null) return fail("clipboard: " + no);
+        IClipboard x = (IClipboard) Services.get("clipboard");
+        if (c.equals("set") && a.length > 3) { x.setPrimaryClip(ClipData.newPlainText("", String.join(" ", Arrays.copyOfRange(a, 3, a.length))), "com.android.shell", 0); return 0; }
+        if (!c.equals("get")) return fail("usage: cmd clipboard get text\n       cmd clipboard set text TEXT");
+        ClipData d = x.getPrimaryClip("com.android.shell", 0);
+        CharSequence t = d == null || d.getItemCount() == 0 ? null : d.getItemAt(0).getText();
+        o.append(t == null ? "" : t).append('\n');
+        return 0;
+    }
 
     // ---- app operations ----
     private static int op(String s) {
@@ -220,6 +250,7 @@ final class Adb {
                 String p = a[a.length - 1];
                 if (a.length < 3) return fail("Error: Argument expected after \"" + c + "\"");
                 if (!c.equals("kill")) Apps.rm(Apps.state(p));
+                Realm.stop(p);
                 if (p.equals(cur) && !Pm.get().home() && !c.equals("kill")) Sys.host("home");
                 return 0;
             }
@@ -237,12 +268,15 @@ final class Adb {
             default: return fail("Unknown command: " + c) + 254;
         }
     }
-    /** Tests run in a new process, in which the app that they are about is opened. What they say with `-w` comes from there, see droid::follow. */
+    /** Tests run in a new process, in which the app that they are about is opened. What they say with `-w` comes from there, see droid::follow. If that one has nothing to
+     *  show it cannot be opened, and is there to look at the others: it runs beside the app in front, which stays where it is. */
     private int instrument(String[] a) throws Exception {
         Intent i = new Intent(Probe.START);
         String n = null, form = "";
+        boolean w = false;
         for (int k = 2; k < a.length; k++) switch (a[k]) {
-            case "-w": case "--no-window-animation": case "--no_window_animation": case "--no-hidden-api-checks": case "--no-test-api-access": case "--no-isolated-storage": break;
+            case "-w": w = true; break;
+            case "--no-window-animation": case "--no_window_animation": case "--no-hidden-api-checks": case "--no-test-api-access": case "--no-isolated-storage": break;
             case "-r": case "-m": form = a[k]; i.putExtra(Probe.FORM, form); break;
             case "-e": if (k + 2 >= a.length) return fail("Error: Argument expected after \"-e\""); i.putExtra(a[k + 1], a[k + 2]); k += 2; break;
             case "-p": case "-f": case "--user": case "--abi": k++; break;
@@ -267,6 +301,15 @@ final class Adb {
             String x = "Permission Denial: starting instrumentation " + c + " from pid=" + android.os.Process.myPid() + ", uid=" + android.os.Process.myPid() + " not allowed because package " + in.pkg + " does not have a signature matching the target " + on.pkg;
             refused(form, x, x);
             throw new SecurityException(x);
+        }
+        PackageParser.Package p = new PackageParser().parsePackage(new File(on.file), 0);
+        // (every package has the page with its details)
+        p.activities.removeIf(x -> x.info.name.equals(PackageManager.APP_DETAILS_ACTIVITY_CLASS_NAME));
+        if (p.activities.isEmpty()) {
+            if (p.applicationInfo.processName == null) p.applicationInfo.processName = p.packageName;
+            later = w;
+            Realm.beside(new Probe(c, i.getExtras(), p.applicationInfo, on.file, w ? this : null));
+            return 0;
         }
         Probe.SAID.delete();
         Sys.host("open " + on.file + " " + i.setComponent(c).toUri(Intent.URI_INTENT_SCHEME));
@@ -356,6 +399,8 @@ final class Adb {
                 // the app at hand has the names that it hears itself, see Pm.install
                 ApplicationInfo at = Pm.get().app.applicationInfo;
                 if (x.pkg.equals(at.packageName)) { o.append("package:").append(at.sourceDir).append('\n'); if (at.splitSourceDirs != null) for (String s : at.splitSourceDirs) o.append("package:").append(s).append('\n'); return 0; }
+                // and one in a single file gets the name that it would hear: a tool takes nothing but a base.apk
+                if (!x.system && new File(x.file).isFile()) { String s = "/data/app/" + x.pkg + "-1/base.apk"; Sys.named(s, x.file); o.append("package:").append(s).append('\n'); return 0; }
                 for (String s : Bundles.parts(x.file)) o.append("package:").append(s).append('\n');
                 return 0;
             }
@@ -380,7 +425,20 @@ final class Adb {
                 return 0;
             }
             case "dump": return dump(new String[] { "dumpsys", "package", p });
-            case "resolve-activity": case "query-activities": {
+            case "query-activities": {
+                Intent i = intent(strip(a), 2);
+                String q = i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage();
+                ArrayList<ComponentName> l = new ArrayList<>();
+                // of the apps that are not here only the first page is known
+                if (Intent.ACTION_MAIN.equals(i.getAction()) && i.hasCategory(Intent.CATEGORY_LAUNCHER)) { for (Apps.App x : known()) if (!x.system && !x.main.isEmpty() && (q == null || q.equals(x.pkg))) l.add(new ComponentName(x.pkg, x.main)); }
+                else for (Object x : Pm.get().queryIntentActivities(i, i.getType(), 0, 0).getList()) l.add(((ResolveInfo) x).activityInfo.getComponentName());
+                boolean names = f.contains("--components");
+                if (l.isEmpty()) o.append("No activities found\n");
+                else if (!names) o.append(l.size()).append(" activities found:\n");
+                for (int k = 0; k < l.size(); k++) { if (!names) o.append("  Activity #").append(k).append(":\n"); found(l.get(k), names ? "" : "    ", f); }
+                return 0;
+            }
+            case "resolve-activity": {
                 Intent i = intent(strip(a), 2);
                 String q = i.getComponent() != null ? i.getComponent().getPackageName() : i.getPackage();
                 ComponentName n = null;
@@ -388,8 +446,7 @@ final class Adb {
                 if (x != null && !x.main.isEmpty() && (i.getComponent() == null || x.main.equals(i.getComponent().getClassName()))) n = new ComponentName(x.pkg, x.main);
                 else { ResolveInfo ri = Pm.get().resolveIntent(i, i.getType(), 0x10000, 0); if (ri != null) n = new ComponentName(ri.activityInfo.packageName, ri.activityInfo.name); }
                 if (n == null) { o.append("No activity found\n"); return 0; }
-                if (f.contains("--brief")) o.append("priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n").append(n.flattenToShortString()).append('\n');
-                else o.append("priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\nActivityInfo:\n  name=").append(n.getClassName()).append("\n  packageName=").append(n.getPackageName()).append("\n  enabled=true exported=true\n");
+                found(n, "", f);
                 return 0;
             }
             case "grant": case "revoke": {
@@ -413,6 +470,12 @@ final class Adb {
             case "": return fail("Package manager (package) commands:\n  list packages [-f] [-i] [-s] [-3] [-U] [--show-versioncode] [FILTER]\n  path PACKAGE\n  install [-r] [-d] [-g] [-S BYTES] [PATH|-]\n  uninstall [-k] PACKAGE\n  clear PACKAGE\n  resolve-activity [--brief] <INTENT>\n  grant|revoke PACKAGE PERMISSION");
             default: return fail("Unknown command: " + c) + 254;
         }
+    }
+    /** An activity, told the way that somebody wants */
+    private void found(ComponentName n, String in, Set<String> f) {
+        if (!f.contains("--components")) o.append(in).append("priority=0 preferredOrder=0 match=0x108000 specificIndex=-1 isDefault=true\n");
+        if (f.contains("--brief") || f.contains("--components")) o.append(in).append(n.flattenToShortString()).append('\n');
+        else o.append(in).append("ActivityInfo:\n").append(in).append("  name=").append(n.getClassName()).append('\n').append(in).append("  packageName=").append(n.getPackageName()).append('\n').append(in).append("  enabled=true exported=true\n");
     }
     private static String[] strip(String[] a) { ArrayList<String> l = new ArrayList<>(); for (int i = 0; i < a.length; i++) { if (a[i].equals("--brief") || a[i].equals("--components")) continue; if (a[i].equals("--query-flags")) { i++; continue; } l.add(a[i]); } return l.toArray(new String[0]); }
     private int list(String what, String filter, Set<String> f) {
@@ -537,7 +600,7 @@ final class Adb {
                 o.append("\n  Display: mDisplayId=0\n    init=").append(d[0]).append('x').append(d[1]).append(' ').append(d[2]).append("dpi cur=").append(d[0]).append('x').append(d[1]).append(" app=").append(d[0]).append('x').append(d[1]).append("\n  mCurrentFocus=").append(w.focus == null ? "null" : name(w.focus)).append("\n  mFocusedApp=").append(cur).append("\n  mCurrentRotation=ROTATION_").append(d[4] * 90).append("\n");
                 return 0;
             }
-            case "display": { int[] d = Sys.display(); o.append("DISPLAY MANAGER (dumpsys display)\n  mStableDisplaySize=Point(").append(d[0]).append(", ").append(d[1]).append(")\n  mDefaultViewport=DisplayViewport{valid=true, displayId=0, orientation=").append(d[4]).append(", deviceWidth=").append(d[0]).append(", deviceHeight=").append(d[1]).append("}\n  mBaseDisplayInfo=DisplayInfo{\"Built-in Screen\", real ").append(d[0]).append(" x ").append(d[1]).append(", density ").append(d[2]).append(", state ON}\n"); return 0; }
+            case "display": { int[] d = Sys.display(); o.append("DISPLAY MANAGER (dumpsys display)\n  mStableDisplaySize=Point(").append(d[0]).append(", ").append(d[1]).append(")\n  mDefaultViewport=DisplayViewport{valid=true, displayId=0, orientation=").append(d[4]).append(", deviceWidth=").append(d[0]).append(", deviceHeight=").append(d[1]).append("}\n  mCurrentOrientation=").append(d[4]).append("\n  mBaseDisplayInfo=DisplayInfo{\"Built-in Screen\", real ").append(d[0]).append(" x ").append(d[1]).append(", density ").append(d[2]).append(", state ON}\n"); return 0; }
             case "battery": { Intent b = Am.battery(); o.append("Current Battery Service state:\n  AC powered: false\n  USB powered: true\n  Wireless powered: false\n  status: ").append(b.getIntExtra("status", 0)).append("\n  health: ").append(b.getIntExtra("health", 0)).append("\n  present: true\n  level: ").append(b.getIntExtra("level", 0)).append("\n  scale: 100\n  voltage: ").append(b.getIntExtra("voltage", 0)).append("\n  temperature: ").append(b.getIntExtra("temperature", 0)).append("\n  technology: Li-ion\n"); return 0; }
             case "dbinfo": {
                 java.io.StringWriter b = new java.io.StringWriter();

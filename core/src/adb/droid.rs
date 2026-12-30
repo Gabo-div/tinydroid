@@ -8,6 +8,17 @@ use crate::zone::date;
 
 const PID: u32 = 4321;
 fn pkg(cx: &Cx) -> String { cx.vm().ext.fw.pkg.clone() }
+/// The processes that there are: number, user, name and words. That of the app, those beside it (realm.rs), and what shells have let go on (exec.rs)
+fn processes(cx: &Cx) -> Vec<(u32, &'static str, String, String)> {
+    let apps = std::iter::once((PID, pkg(cx))).chain(cx.vm().realms.all.iter().skip(1).filter(|r| !r.over).map(|r| (r.pid, r.name.clone())));
+    apps.map(|(p, n)| (p, "u0_a85", n.clone(), n)).chain(exec::asides(cx.vm()).map(|a| (a.pid(), a.user(), a.name(), a.line().join(" ")))).collect()
+}
+const SIGNALS: &str = "HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM STKFLT CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH IO PWR SYS";
+/// Which one is meant: -2, -INT, -SIGINT, -s INT
+fn signal(a: &[String]) -> i32 {
+    let of = |x: &str| x.parse().ok().or_else(|| SIGNALS.split(' ').position(|s| s == x.trim_start_matches("SIG")).map(|i| i as i32 + 1));
+    a[1..].iter().filter_map(|x| x.strip_prefix('-')).chain(a.iter().skip_while(|x| *x != "-s").nth(1).map(|x| x.as_str())).find_map(of).unwrap_or(15)
+}
 fn kb(n: u64) -> String { let t = n.to_string(); let mut o = String::new(); for (i, c) in t.chars().enumerate() { if i > 0 && (t.len() - i) % 3 == 0 { o.push(','); } o.push(c); } o }
 
 pub async fn run(sh: &mut Sh, a: &[String], name: &str, fd: &Fds) -> Option<i32> {
@@ -35,36 +46,49 @@ pub async fn run(sh: &mut Sh, a: &[String], name: &str, fd: &Fds) -> Option<i32>
         }
         "ps" => {
             let threads = a[1..].iter().any(|x| x.starts_with('-') && x.contains('T'));
-            let only = a.iter().position(|x| x == "-p").and_then(|i| a.get(i + 1)).map_or(true, |p| p == "4321" || p == "1");
-            let (rss, all) = (cx.vm().host.resident().0, pkg(cx));
+            let only = a.iter().position(|x| x == "-p").and_then(|i| a.get(i + 1));
+            let (rss, all) = (cx.vm().host.resident().0, processes(cx));
             let own = a.iter().position(|x| x == "-o").and_then(|i| a.get(i + 1)).cloned();
+            // number of the process, of the thread, user, words, and the name of the thread
             let mut rows = vec![];
-            if threads { for t in cx.vm().threads.iter().flatten() { let tid = if t.id == cx.vm().main_tid { PID } else { t.id }; rows.push((tid, t.name.clone())); } } else { rows.push((PID, all.clone())); }
+            for (p, u, n, l) in all.into_iter().filter(|x| only.is_none_or(|p| *p == x.0.to_string() || p == "1" && x.0 == PID)) {
+                if !threads || u == "shell" { rows.push((p, p, u, l, n)); continue; }
+                for t in cx.vm().threads.iter().flatten().filter(|t| cx.vm().realms.all.get(t.realm as usize).map_or(PID, |r| r.pid) == p) { rows.push((p, if t.id == cx.vm().main_tid { PID } else { t.id }, u, l.clone(), t.name.clone())); }
+            }
             let mut w = W::new(cx, &fd.o);
             if let Some(f) = own {
                 let f: Vec<&str> = f.split(',').collect();
-                w.put(f.iter().map(|x| x.split('=').next().unwrap().to_uppercase()).collect::<Vec<_>>().join(" ") + "\n").await;
-                for (t, n) in rows { let v: Vec<String> = f.iter().map(|k| match k.to_lowercase().split('=').next().unwrap() { "pid" => PID.to_string(), "tid" => t.to_string(), "ppid" => "1".into(), "user" | "uid" => "u0_a85".into(), "rss" => rss.to_string(), "vsz" => (rss * 4).to_string(), "name" | "args" | "cmdline" if !threads => all.clone(), "cmd" | "comm" | "name" => n.clone(), "s" | "stat" => "S".into(), _ => "-".into() }).collect(); w.put(v.join(" ") + "\n").await; }
+                // (`pid=` has no headline)
+                let head: Vec<String> = f.iter().map(|x| x.split_once('=').map_or(x.to_uppercase(), |x| x.1.into())).collect();
+                if head.iter().any(|x| !x.is_empty()) { w.put(head.join(" ") + "\n").await; }
+                for (p, t, u, l, n) in rows { let v: Vec<String> = f.iter().map(|k| match k.to_lowercase().split('=').next().unwrap() { "pid" => p.to_string(), "tid" => t.to_string(), "ppid" => "1".into(), "user" | "uid" => u.into(), "rss" => rss.to_string(), "vsz" => (rss * 4).to_string(), "args" | "cmdline" => l.clone(), "cmd" | "comm" | "name" => n.clone(), "s" | "stat" => "S".into(), _ => "-".into() }).collect(); w.put(v.join(" ") + "\n").await; }
                 w.end().await;
                 return Some(0);
             }
             w.put(if threads { "USER           PID   TID  PPID     VSZ    RSS WCHAN            ADDR S CMD\n" } else { "USER           PID  PPID     VSZ    RSS WCHAN            ADDR S NAME\n" }).await;
-            if only { for (t, n) in rows { w.put(if threads { format!("{:<12} {PID:>5} {t:>5} {:>5} {:>7} {rss:>6} {:<16} {:>4} S {n}\n", "u0_a85", 1, rss * 4, "0", 0) } else { format!("{:<12} {t:>5} {:>5} {:>7} {rss:>6} {:<16} {:>4} S {n}\n", "u0_a85", 1, rss * 4, "0", 0) }).await; } }
+            for (p, t, u, _, n) in rows { w.put(if threads { format!("{u:<12} {p:>5} {t:>5} {:>5} {:>7} {rss:>6} {:<16} {:>4} S {n}\n", 1, rss * 4, "0", 0) } else { format!("{u:<12} {p:>5} {:>5} {:>7} {rss:>6} {:<16} {:>4} S {n}\n", 1, rss * 4, "0", 0) }).await; }
             w.end().await;
             0
         }
-        "pidof" | "pgrep" => { let n = pkg(cx); if a[1..].iter().any(|x| *x == n || name == "pgrep" && !x.starts_with('-') && n.contains(x.as_str())) { say(format!("{PID}\n")).await } else { 1 } }
+        "pidof" | "pgrep" => {
+            let whole = name == "pgrep" && a.iter().any(|x| x == "-f");
+            let l: Vec<String> = processes(cx).into_iter().filter(|(_, _, n, l)| a[1..].iter().any(|x| x == n || name == "pgrep" && !x.starts_with('-') && if whole { l } else { n }.contains(x.as_str()))).map(|x| x.0.to_string()).collect();
+            if l.is_empty() { 1 } else { say(l.join(if name == "pidof" { " " } else { "\n" }) + "\n").await }
+        }
         "kill" | "killall" | "pkill" => {
-            let n = pkg(cx);
             let (o, r) = opts(a, "s");
-            if o.iter().any(|x| x.0 == 'l') { return Some(say("HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM\n".into()).await); }
-            let mut c = 0;
+            if o.iter().any(|x| x.0 == 'l') { return Some(say(format!("{SIGNALS}\n")).await); }
+            let (mut c, sig, whole) = (0, signal(a), a.iter().any(|x| x == "-f"));
             for x in r.iter().filter(|x| !x.starts_with('-')) {
-                if !(*x == n || x == "4321" || name == "pkill" && n.contains(x.as_str())) { c = err(format!("{name}: {x}: No such process\n")).await; continue; }
-                if o.iter().any(|x| x.0 == '0') || a.iter().any(|x| x == "-0") { continue; }
-                if a.iter().any(|x| matches!(x.as_str(), "-3" | "-QUIT" | "-SIGQUIT")) { let t = cx.vm().dump_threads(); cx.vm().log(4, "art", &t); continue; }
-                // the process ends, the device goes on with the home screen
-                cx.vm().ext.fw.cmds.push("home".into());
+                let l: Vec<u32> = processes(cx).into_iter().filter(|(p, _, n, l)| x == n || *x == p.to_string() || name == "pkill" && if whole { l } else { n }.contains(x.as_str())).map(|x| x.0).collect();
+                if l.is_empty() { c = err(format!("{name}: {x}: No such process\n")).await; continue; }
+                for p in l {
+                    if exec::signal(cx.vm(), p, sig) || sig == 0 { continue; }
+                    if sig == 3 { let t = cx.vm().dump_threads(); cx.vm().log(4, "art", &t); continue; }
+                    if p != PID { ask(&["kill".into(), p.to_string(), "9".into()]).await; continue; }
+                    // the process ends, the device goes on with the home screen
+                    cx.vm().ext.fw.cmds.push("home".into());
+                }
             }
             c
         }
@@ -99,6 +123,8 @@ pub async fn run(sh: &mut Sh, a: &[String], name: &str, fd: &Fds) -> Option<i32>
             picture(cx, w, h, &out).await
         }
         "input" => input(cx, a, fd).await,
+        "app_process" => scrcpy::server(sh, a, fd).await,
+        "screenrecord" => record::run(sh, a, fd).await,
         "wm" => {
             let s = &cx.vm().ext.fw.screen;
             let ((w, h), d) = (s.made(), s.dpi);
@@ -109,8 +135,18 @@ pub async fn run(sh: &mut Sh, a: &[String], name: &str, fd: &Fds) -> Option<i32>
             let v: Vec<String> = std::iter::once("pm".to_string()).chain(a[k.min(a.len())..].iter().cloned()).collect();
             match v.get(1).map_or("", |x| x) { "install" => install(cx, sh, &v, fd).await, "install-create" | "install-write" | "install-commit" | "install-abandon" => session(cx, sh, &v, fd).await, _ => ask(&v).await }
         }
-        "cmd" => match arg(1) { "" | "-l" => say("Currently running services:\n  activity\n  package\n  settings\n  window\n".into()).await, "activity" => ask(&[&["am".to_string()], &a[2..]].concat()).await, "settings" | "appops" | "content" => ask(&a[1..]).await, "window" => { let v: Vec<String> = std::iter::once("wm".to_string()).chain(a[2..].iter().cloned()).collect(); return Box::pin(run(sh, &v, "wm", fd)).await; } "input" => input(cx, &a[1..], fd).await, "statusbar" | "uimode" | "notification" | "connectivity" | "wifi" | "phone" | "jobscheduler" | "overlay" | "shortcut" | "power" | "battery" | "deviceidle" | "device_config" | "stats" => err(format!("cmd: {} has no commands in Tinydroid\n", arg(1))).await, x => { err(format!("cmd: Can't find service: {x}\n")).await; 20 } },
-        "am" if arg(1) == "instrument" && a.iter().any(|x| x == "-w") => match ask(a).await { 0 => cx.follow(vec![]).await, r => r },
+        "cmd" => match arg(1) { "" | "-l" => say("Currently running services:\n  activity\n  package\n  settings\n  window\n".into()).await, "activity" => { let v = [&["am".to_string()], &a[2..]].concat(); return Box::pin(run(sh, &v, "am", fd)).await; } "settings" | "appops" | "content" | "uimode" | "clipboard" => ask(&a[1..]).await, "window" => { let v: Vec<String> = std::iter::once("wm".to_string()).chain(a[2..].iter().cloned()).collect(); return Box::pin(run(sh, &v, "wm", fd)).await; } "input" => input(cx, &a[1..], fd).await, "statusbar" | "notification" | "connectivity" | "wifi" | "phone" | "jobscheduler" | "overlay" | "shortcut" | "power" | "battery" | "deviceidle" | "device_config" | "stats" => err(format!("cmd: {} has no commands in Tinydroid\n", arg(1))).await, x => { err(format!("cmd: Can't find service: {x}\n")).await; 20 } },
+        "am" if arg(1) == "instrument" && a.iter().any(|x| x == "-w") => {
+            let (c, o, e, any) = cx.hear(a, &fd.o).await;
+            fd.o.write(cx, o.as_bytes()).await;
+            fd.e.write(cx, e.as_bytes()).await;
+            match c {
+                // whoever has said something ran beside the app, and goes with its process
+                ..0 if any && !a.iter().any(|x| x == "-m") => say("INSTRUMENTATION_RESULT: shortMsg=Process crashed.\nINSTRUMENTATION_CODE: 0\n".into()).await,
+                0 if !any => cx.follow(vec![]).await,
+                c => c.abs(),
+            }
+        }
         // the app opens in another process, and there one sees how long that took
         "am" if matches!(arg(1), "start" | "start-activity") && a.iter().any(|x| x == "-W") => {
             let t = cx.vm().host.wall_ms();
@@ -339,6 +375,7 @@ async fn monkey(cx: &Cx, a: &[String], fd: &Fds) -> i32 {
 /// A command that began in the process before this one. Words: it goes on with these. None: `am instrument -w` in the process that runs the tests: what they say
 /// (tinydroid/Probe.java writes it to a file) until they are done.
 pub async fn follow(cx: Cx, v2: bool, words: Vec<String>, rx: Rc<Pipe>, tx: Rc<Pipe>) {
+    if words.first().is_some_and(|w| w == scrcpy::GOES_ON) { return scrcpy::resume(cx, &words[1..], rx, tx).await; }
     if !words.is_empty() {
         let o = if v2 { Io::Packet(1, tx.clone(), false) } else { Io::Pipe(tx.clone()) };
         let mut sh = Sh::new(cx);
@@ -479,7 +516,7 @@ async fn logcat(cx: &Cx, a: &[String], fd: &Fds, stays: bool) -> i32 {
     let mut w = W::new(cx, &out);
     if !on && form.kind != "raw" && (main || crash) && !w.put(format!("--------- beginning of {}\n", if main { "main" } else { "crash" })).await { return 0; }
     let mut n = 0;
-    let gone = || match &fd.o { Io::Pipe(p) | Io::Packet(_, p, _) | Io::Tty(p) => p.gone.get(), _ => false };
+    let gone = || fd.o.gone();
     loop {
         let next = ring().unwrap().at(at);
         match next {

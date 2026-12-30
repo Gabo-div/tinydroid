@@ -416,7 +416,8 @@ pub fn register(n: &mut Nats) {
         let s = crate::lang::fill(if a.z(1) { crate::lang::find(&en) } else { &en }, &w.iter().map(|s| s.as_str()).collect::<Vec<_>>());
         Ok(vm.str_new(&s) as u64)
     });
-    n.n("adb", |vm, a| { let (o, e) = (vm.str_get(a.r(2)), vm.str_get(a.r(3))); if let Some(s) = &mut vm.ext.adb { s.said.push((a.u(0), a.i(1), o, e)); } Ok(0) });
+    n.n("adb(IILjava/lang/String;Ljava/lang/String;)V", |vm, a| { let (o, e) = (vm.str_get(a.r(2)), vm.str_get(a.r(3))); if let Some(s) = &mut vm.ext.adb { s.said.push((a.u(0), a.i(1), o, e)); } Ok(0) });
+    n.n("adb(I[B)V", |vm, a| { let b = vm.heap.bytes(a.r(1)).to_vec(); if let Some(s) = &mut vm.ext.adb { s.tell(a.u(0), &b); } Ok(0) });
     n.n("fits", |vm, a| {
         let p = vm.str_get(a.r(0));
         let (mut some, mut ours) = (false, false);

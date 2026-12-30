@@ -480,8 +480,8 @@ impl Machine {
     pub fn web(&mut self, how: &str) { self.tell("Ltinydroid/Prefs;", "web(Ljava/lang/String;)V", how) }
     /// Mode for games: "on", "off", or "auto" as the app is
     pub fn game(&mut self, how: &str) { self.tell("Ltinydroid/Prefs;", "game(Ljava/lang/String;)V", how) }
-    /// Somebody has to see this part of the screen again.
-    pub fn expose(&mut self, r: IRect) { let s = &mut self.vm.ext.fw.screen; s.damage = s.damage.union(&r.sect(&IRect::new(0, 0, s.w, s.h))); crate::fw::view::rt_schedule(&mut self.vm); }
+    /// The host has to see this part of the screen again.
+    pub fn expose(&mut self, r: IRect) { let s = &mut self.vm.ext.fw.screen; s.owed = s.owed.union(&r.sect(&IRect::new(0, 0, s.w, s.h))); crate::fw::view::rt_schedule(&mut self.vm); }
     /// All pixels of the screen as 0xAABBGGRR. Asks for them the first time; they come with the next picture.
     pub fn grab(&mut self) -> Option<Vec<u32>> { crate::fw::view::grab(&mut self.vm) }
     pub fn events(&mut self) -> Vec<Event> {

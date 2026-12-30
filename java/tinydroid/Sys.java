@@ -80,6 +80,8 @@ public final class Sys {
     static native void named(String name, String at);
     /** The answer to a question of adb's shell: its number, the exit code, output and complaints. */
     static native void adb(int id, int code, String out, String err);
+    /** A part of it, for somebody who waits for the rest */
+    static native void adb(int id, byte[] said);
     /** Have these APKs (a:b:c) no native libraries, or some for our processor? */
     static native boolean fits(String apks);
     static native void loader(ClassLoader l);

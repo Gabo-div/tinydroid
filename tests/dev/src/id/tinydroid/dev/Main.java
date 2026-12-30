@@ -176,6 +176,13 @@ public class Main extends Activity {
         }
     }
 
+    /** It answers whoever has sent it something, also if it goes home at that (`--ez home true`). */
+    public static class Hears extends android.content.BroadcastReceiver {
+        @Override public void onReceive(android.content.Context c, Intent i) {
+            setResultCode(7); setResultData(i.getStringExtra("text"));
+            if (i.getBooleanExtra("home", false)) c.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        }
+    }
     /** What nobody may take a picture of, with a dialog above it that anybody may see */
     public static class Secret extends Activity {
         @Override protected void onCreate(Bundle b) {

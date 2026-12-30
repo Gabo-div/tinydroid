@@ -217,7 +217,10 @@ def hands(d):
         d.sh('input keyevent 4'); d.eq(f'{n}it lies above the keyboard, and Back takes neither away', (bool(asks()), up()[0]), (True, 'mInputShown=true'))
         d.out('uiautomator dump /sdcard/x.xml'); b = [x.get('bounds') for x in XML.fromstring(d.out('cat /sdcard/x.xml')).iter('node') if x.get('text', '').upper() == 'ALLOW']
         x = [int(v) for v in re.findall(r'\d+', b[0])] if b else [0] * 4; d.says(f'{n}a question above the app', 0, '^$', 'shell', f'input tap {(x[0] + x[2]) // 2} {(x[1] + x[3]) // 2}'); d.hears(f'{n}and its answer', '^allowed true$')
+        # whoever sends something waits for those who hear it, and is told what they have answered
+        sent = lambda *a: d.out(' '.join([f"am broadcast -n '{p}/id.tinydroid.dev.Main$Hears'", *a])).split('\n')[-1]; d.eq(f'{n}am broadcast', (sent("--es text 'ñ €'"), sent()), ('Broadcast completed: result=7, data="ñ €"', 'Broadcast completed: result=7'))
         d.open(p); d.sh('input keyevent 4'); d.ok(f'{n}without a keyboard Back goes back', d.front(HOME), d.out('dumpsys window'))
+        d.open(p); d.eq(f'{n}also from one that goes', (sent('--ez home true'), bool(d.front(HOME))), ('Broadcast completed: result=7', True))
     # what comes while the device goes over to another app is not lost
     d.sh('input keyevent HOME'); d.says('a command between two apps', 0, '^Starting: ', 'shell', f'am start -n {REL}/id.tinydroid.dev.Main'); d.ok('and it is done', d.front(REL), d.out('dumpsys window'))
     d.says('monkey that only opens an app', 0, '^Events injected: 1$', 'shell', f'monkey -p {DEV} -c android.intent.category.LAUNCHER 1'); d.ok('and it is there', d.front(DEV), d.out('dumpsys window')); d.eq('a picture', d.picture()[:2], (720, 1280))

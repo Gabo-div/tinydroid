@@ -15,5 +15,6 @@
             </intent-filter>
         </activity>
         <activity android:name="id.tinydroid.dev.Main$Secret" />
+        <receiver android:name="id.tinydroid.dev.Main$Hears" android:exported="true" />
     </application>
 </manifest>

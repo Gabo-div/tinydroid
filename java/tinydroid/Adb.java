@@ -252,8 +252,17 @@ final class Adb {
                 Intent i = intent(a, 2);
                 i.addFlags(Intent.FLAG_RECEIVER_FOREGROUND);
                 o.append("Broadcasting: ").append(i).append('\n');
-                Am.get().broadcastIntentWithFeature(null, null, i, i.getType(), null, 0, null, null, null, 0, null, false, false, 0);
-                o.append("Broadcast completed: result=0\n");
+                // one hears it after the other, and what the last one has made of it is the answer
+                Am.get().broadcastIntentWithFeature(null, null, i, i.getType(), new IIntentReceiver.Stub() {
+                    public void performReceive(Intent x, int code, String data, Bundle ex, boolean ordered, boolean sticky, int user) {
+                        o.append("Broadcast completed: result=").append(code);
+                        if (data != null) o.append(", data=\"").append(data).append('"');
+                        if (ex != null) o.append(", extras: ").append(ex);
+                        o.append('\n');
+                        done(0);
+                    }
+                }, 0, null, null, null, 0, null, true, false, 0);
+                later = true;
                 return 0;
             }
             case "waited": shown("COLD", Long.parseLong(a[2])); return 0;

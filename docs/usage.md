@@ -167,6 +167,8 @@ The device turns when an app asks for it. Rotation and full screen are remembere
 
 The keyboard types into the text field that has the focus. If there is none, apps get the keys themselves, which games use (arrows, WASD, Space, Enter).
 
+**Gamepad in the browser.** Click the screen, press and release a button on a standard controller, then press Ctrl+Shift+F9. Press a button instead of a key. A○ is the bottom face button. For a stick, move the left stick or press the directional pad, let go, click "Stick" and choose its center. The stick acts as four directions, including pairs for diagonals. One controller works at a time. After leaving the window, release all buttons and center the stick before playing again.
+
 **Keys for games that are made for fingers.** Open the game and press Ctrl+Shift+F9. A layer opens above it. Press a key, then click the place that it is to touch, or drag for a swipe. "Stick" makes a stick out of W, A, S and D or four other keys, and "Another key" makes one key into another, for example J into Enter. A click on a circle deletes it. "Done" or Ctrl+Shift+F9 closes the layer, and from then on the keys work whenever this app is open. A finger stays down as long as its key does, and several keys are several fingers. While a text field has the focus every key is what it is, and Esc is always the back button. Settings → "Keys for games" lists the apps that have such keys. There you can switch them off, copy them to another app and delete them. A place is a part of the width and height of the screen, so copied keys fit an app that has its buttons at the same places and is held the same way. In a browser the keys for this are letters, digits, the arrows, Space, Enter, Tab, Backspace, Delete, Home, End, Shift and the left Ctrl. Ctrl together with another key belongs to the browser there: Ctrl+W closes the tab. One press is one touch: there is no turbo, no repeating and no recording, because that would be an auto clicker, and Tinydroid does not help bots.
 
 ## Game mode and graphics
@@ -208,7 +210,7 @@ Each device needs a folder for its data and, if they are used in that way, ports
 
 These limits are part of the source code as well. [CONTRIBUTING.md](../CONTRIBUTING.md#what-is-not-accepted) says what that means for changes.
 
-**No Google services.** Google Play Services and the Play Store belong to Google and are not included. Nothing pretends to be them either: an app that asks hears that the package is not there, as on every phone without Google. Many apps get along with that. Those that need Google to sign in, to receive push messages, for maps or for purchases do not, or only partly. A link to the Play Store shows a page that says so and offers F-Droid or your browser.
+**No Google services.** Google Play Services and the Play Store belong to Google and are not included. Nothing pretends to be them either: an app that asks hears that the package is not there, as on every phone without Google. Many apps get along with that. Those that need Google to sign in, to receive push messages, for maps or for purchases do not, or only partly. Apps that Google Play has protected against changes (`libpairipcore.so`) do not start, and Tinydroid says so. A link to the Play Store shows a page that says so and offers F-Droid or your browser.
 
 **No root.** The shell has the rights that the shell of a phone has, and `run-as` for every app.
 

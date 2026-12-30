@@ -863,6 +863,9 @@ The graphics card isn't used this time, because Tinydroid stopped unexpectedly l
 {0} has stopped: {1}.
 {0} 已停止运行：{1}。
 
+{0} can't run here: it is protected by Google Play, and that protection does not work in Tinydroid.
+{0} 无法在此运行：它受 Google Play 保护，而该保护机制在 Tinydroid 中无法工作。
+
 # (such a why)
 it closed itself (code {0})
 应用自行退出（代码 {0}）
@@ -1114,11 +1117,11 @@ Delete the keys of {0}?
 Open a game first, then press Ctrl+Shift+F9.
 请先打开游戏，再按 Ctrl+Shift+F9。
 
-Press the key that is to do something here.
-请按下要在此处使用的按键。
+Press a key or a gamepad button.
+请按一个键或手柄按钮。
 
-Press a key, or click a circle to delete it.
-请按一个键，或点击圆圈将其删除。
+Press a key or a gamepad button, or click a circle to delete it.
+请按一个键或手柄按钮，或点击圆圈将其删除。
 
 {0}: click the place that it touches, or drag for a swipe.
 {0}：点击要触摸的位置，或拖动来设置滑动。

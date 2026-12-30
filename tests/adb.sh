@@ -2,7 +2,7 @@
 # adb.sh <tinydroid binary> <image>: drive Tinydroid with Google's own adb client. ADB=<client>, APPS=<folder with F-Droid APKs>
 # RUN=<command that starts the binary with --data D and more arguments> replaces the plain start, for Wine
 BIN=$(realpath "$1"); IMG=$(realpath "$2"); ADB=${ADB:-${TOOLS:-$HOME/tinydroid-tools}/platform-tools/adb}; APPS=${APPS:-${TOOLS:-$HOME/tinydroid-tools}/fdroid}
-cd "$(dirname "$0")/.."; export TOOLS=${TOOLS:-$HOME/tinydroid-tools}
+cd "$(dirname "$0")/.."; export TOOLS=${TOOLS:-$HOME/tinydroid-tools} RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup} CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}
 export ANDROID_ADB_SERVER_PORT=${ANDROID_ADB_SERVER_PORT:-15037} HOME=${ADBHOME:-/tmp/adbhome} ANDROID_ADB_LOG_PATH=${ADBHOME:-/tmp/adbhome}/log
 mkdir -p $HOME
 P=${PORT:-6200}; D=$(mktemp -d); N=0; F=0
@@ -132,6 +132,8 @@ code "input" 0 a shell "input tap 100 900"
 like "am start of what is not there" "does not exist" a shell am start -n com.tananaev.calculator/.Nothing
 like "logcat -d" "^[0-9-]+ [0-9:.]+ +4321 +[0-9]+ [VDIWEF] " a logcat -d
 is "log and logcat" "I/hallo   : a  b" bash -c "$ADB -s localhost:$P shell 'log -t hallo \"a  b\"'; $ADB -s localhost:$P logcat -d -v tag -s hallo:I | tail -1"
+is "ANDROID_LOG_TAGS is the filter when there is no other" "I/hallo   : mine" bash -c "$ADB -s localhost:$P shell 'logcat -c; log -t hallo mine; log -t other noise; export ANDROID_LOG_TAGS=\"hallo:I *:S\"; logcat -d -v tag' | tail -1"
+is "ANDROID_LOG_TAGS gives way to a filter on the line" "I/other   : noise" bash -c "$ADB -s localhost:$P shell 'export ANDROID_LOG_TAGS=\"hallo:S\"; logcat -c; log -t other noise; logcat -d -v tag hallo:I' | tail -1"
 (timeout 6 $ADB -s localhost:$P logcat -v raw -s live:V > $D/live 2>&1 &) ; sleep 1.5; a shell "log -t live first; log -t dead other; log -t live second"; sleep 1.5
 is "logcat live" "first second" bash -c "grep -v beginning $D/live | xargs"
 code "logcat -c" 0 a logcat -c

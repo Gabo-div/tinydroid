@@ -30,6 +30,9 @@ pub const ROOT: u32 = 0;
 pub const SHELL: u32 = 2000;
 /// The command that says what Tinydroid adds to the shell
 pub const HELP: &str = "help";
+/// What `am instrument` says before its end (`Cx::hear`): the next process is to do it; it has begun here.
+const NEXT: i32 = -2;
+const BEGUN: i32 = -3;
 /// What the virtual machine keeps for us while ADB is on.
 #[derive(Default)]
 pub struct Side { pub log: log::Ring, /* the number of the last question to Java */ asked: u32, pub said: Vec<(u32, i32, String, String)>, /* who hears something before he has his answer, for as long as he waits */ live: Vec<(u32, Weak<RefCell<Vec<u8>>>)>, /* what apps have started, and what the shell has let go on beside itself */ pub jobs: Vec<exec::Proc>, asides: Vec<exec::Aside>, casts: Vec<Weak<scrcpy::Cast>>, /* ports that somebody has called from outside, and until when (ns) whoever listened there beside the app before this one is awaited */ called: Vec<(u16, u64)> }
@@ -80,17 +83,17 @@ impl Cx {
     pub async fn java(&self, a: &[String]) -> (i32, String, String) { let (id, _asks) = (self.number(), self.0.asks.clone()); self.ask(id, a).await }
     /// Does somebody wait for what comes in a moment?
     fn asks(&self) -> bool { Rc::strong_count(&self.0.asks) > 1 }
-    /// The same for something that takes long: what it says until then goes to `out` at once. The last one: has there been anything? The code is -1 if this process is
-    /// about to be replaced and there is no answer yet.
+    /// The same for something that takes long: what it says until then goes to `out` at once. The last one: has there been anything? If this process is about to be replaced
+    /// and there is no answer yet, the code is -1 for what has begun already, and NEXT for what has not.
     pub async fn hear(&self, a: &[String], out: &sh::Io) -> (i32, String, String, bool) {
-        let (id, live) = (self.number(), Rc::new(RefCell::new(vec![])));
+        let (id, live, mut asks) = (self.number(), Rc::new(RefCell::new(vec![])), Some(self.0.asks.clone()));
         if let Some(s) = &mut self.vm().ext.adb { s.live.retain(|l| l.1.strong_count() > 0); s.live.push((id, Rc::downgrade(&live))); }
-        let (mut end, mut any) = (Box::pin(self.ask(id, a)), false);
+        let (mut end, mut any): (Pin<Box<dyn Future<Output = _> + '_>>, _) = (Box::pin(self.ask(id, a)), false);
         loop {
-            let r = poll_fn(|w| match end.as_mut().poll(w) { Poll::Ready(r) => Poll::Ready(Some(r)), _ if self.leaving() => Poll::Ready(Some((-1, String::new(), String::new()))), _ if !live.borrow().is_empty() => { self.moved(); Poll::Ready(None) } _ => Poll::Pending }).await;
+            let r = poll_fn(|w| match end.as_mut().poll(w) { Poll::Ready(r) => Poll::Ready(Some(r)), _ if self.leaving() => Poll::Ready(Some((if asks.is_some() { NEXT } else { -1 }, String::new(), String::new()))), _ if !live.borrow().is_empty() => { self.moved(); Poll::Ready(None) } _ => Poll::Pending }).await;
             let b = std::mem::take(&mut *live.borrow_mut());
             if !b.is_empty() { any = true; out.write(self, &b).await; }
-            if let Some((c, o, e)) = r { return (c, o, e, any); }
+            match r { Some((BEGUN, ..)) => (asks, end) = (None, Box::pin(self.said(id))), Some((c, o, e)) => return (c, o, e, any), None => {} }
         }
     }
     /// Those of all connections count together, or somebody would hear what another one has asked.
@@ -120,7 +123,7 @@ impl Cx {
         let (mut said, mut late) = (Box::pin(self.said(id)), Box::pin(self.sleep(end - self.vm().host.now())));
         poll_fn(|w| if let Poll::Ready(r) = said.as_mut().poll(w) { Poll::Ready(r) } else if late.as_mut().poll(w).is_ready() { Poll::Ready((1, String::new(), "nobody answers\n".into())) } else { Poll::Pending }).await
     }
-    async fn said(&self, id: u32) -> (i32, String, String) { self.until(|| { let s = &mut self.vm().ext.adb.as_mut()?.said; let i = s.iter().position(|x| x.0 == id)?; let x = s.swap_remove(i); Some((x.1, x.2, x.3)) }).await }
+    async fn said(&self, id: u32) -> (i32, String, String) { self.until(|| { let s = &mut self.vm().ext.adb.as_mut()?.said; let i = s.iter().position(|x| x.0 == id)?; let x = s.remove(i); Some((x.1, x.2, x.3)) }).await }
 }
 
 /// Bytes on their way. `shut`: nobody writes any more, `gone`: nobody reads any more. `asked`: is somebody in the device still to answer to what has come through it? None: whoever writes waits for no answer.

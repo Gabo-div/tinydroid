@@ -515,7 +515,8 @@ pub fn going(vm: &Vm) -> Vec<String> {
     let helpers = !called(vm).is_empty();
     let hex = |w: &[String]| w.join("\u{1}").bytes().map(|b| format!("{b:02x}")).collect::<String>();
     let one = |a: &Aside| { let l = a.cx.0.line.borrow(); Some(format!("{}/{}:{}:{}", a.pid(), l.1, hex(&l.0), hex(a.cx.0.follow.borrow().as_ref()?))) };
-    every(vm).filter(|a| a.code.get().is_none() && (a.cx.0.real.get() || helpers)).filter_map(one).collect()
+    // (one that has not heard yet whether it begins here does so there)
+    every(vm).filter(|a| a.code.get().is_none() && (a.cx.0.real.get() || helpers || a.cx.asks())).filter_map(one).collect()
 }
 /// One that began in the process before this one
 pub fn resume(vm: &mut Vm, s: &str) -> Option<()> {

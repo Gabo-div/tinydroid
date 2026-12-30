@@ -14,6 +14,8 @@ final class Adb {
     final StringBuilder o = new StringBuilder(), e = new StringBuilder();
     private int id;
     private boolean later;
+    /** What `am instrument` says before its end (Cx::hear): the next process is to do it; it has begun here. */
+    private static final int NEXT = -2, BEGUN = -3;
 
     /** Called by the runtime: the number of the question and its words. */
     static void run(String s) {
@@ -342,9 +344,10 @@ final class Adb {
         p.activities.removeIf(x -> x.info.name.equals(PackageManager.APP_DETAILS_ACTIVITY_CLASS_NAME) || x.info.name.equals("com.google.android.gms.common.api.GoogleApiActivity"));
         if (p.activities.isEmpty()) {
             if (p.applicationInfo.processName == null) p.applicationInfo.processName = p.packageName;
-            later = w;
+            // one app makes way for the next: beside that one, then
+            if (Atm.get().going()) { later = Realm.stop(p.packageName, () -> done(NEXT)); return NEXT; }
             Realm.beside(new Probe(c, i.getExtras(), p.applicationInfo, on.file, w ? this : null));
-            return 0;
+            return w ? BEGUN : 0;
         }
         Probe.SAID.delete();
         now("open " + on.file + " " + i.setComponent(c).toUri(Intent.URI_INTENT_SCHEME));

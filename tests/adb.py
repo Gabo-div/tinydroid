@@ -377,6 +377,12 @@ def beside(d):
     d.open(DEV); d.says('in the background nobody waits for it', 0, r'\A\Z', 'shell', f'{start("-e port 7009")} >/dev/null 2>&1 &'); d.eq('it is there', d.until(lambda: there() == DEV), True)
     d.eq('it sees what is installed, as its manifest says', ask(f'sees {REL}', P), 'true true'); d.out(f'am start -n {DEV}/id.tinydroid.dev.Main --es do sees --es pkg {REL}'); d.hears('and the app does not see it for that', '^sees false false$'); goes_on('in the background')
     with d.reads('port', 'shell', start('-e port 7009')) as h: d.eq('a new one takes its place', d.until(lambda: there() == DEV), True); goes_on('somebody waits'); d.ok('and still waits', h[0].poll() is None, h[1]()); d.out(f'am force-stop {H}'); d.ok('until it ends', ends(h), h[1]())
+    # it is to begin while one app makes way for the next: beside that one
+    for c, p in ((f'am start -n {REL}/id.tinydroid.dev.Main', REL), (f'am start -S -n {DEV}/id.tinydroid.dev.Main', DEV)):
+        for how, b in (('somebody waits', start('-e port 7009')), ('nobody waits', f'am instrument -e port 7009 {H}/.Helper'), ('in the background', f'{start("-e port 7009")} >/dev/null 2>&1 &')):
+            d.open(DEV)
+            with d.reads('between', 'shell', f'{c}; {b}'): d.eq(f'between two apps, {how}: {c}', d.until(lambda: there() == p), True)
+            d.out(f'am force-stop {H}')
     d.open(REL); d.eq('then it does not come back', (d.sh(f'pidof {H}'), ask('tree', P)), ((1, ''), ''))
     d.out(f'{start("-e port 7009")} >/dev/null 2>&1 &'); d.eq('nobody has asked this one', d.until(lambda: d.sh(f'pidof {H}')[0] == 0), True); d.open(DEV); d.eq('it ends with the process', gone(), True)
     d.out(f'{start("-e port 7009")} >/dev/null 2>&1 &'); d.eq('one more', d.until(lambda: there() == DEV), True); d.a('uninstall', H); d.eq('it goes with its package', gone(), True); d.says('one that is gone', 1, 'INSTRUMENTATION_FAILED', 'shell', start())

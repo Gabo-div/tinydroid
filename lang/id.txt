@@ -221,6 +221,12 @@ Tampilkan FPS
 How many frames were really shown in the last second.
 Berapa gambar yang benar-benar tampil dalam satu detik terakhir.
 
+Show RAM
+Tampilkan RAM
+
+How much RAM the app uses at the moment.
+Berapa RAM yang sedang dipakai aplikasi.
+
 Statistics
 Statistik
 

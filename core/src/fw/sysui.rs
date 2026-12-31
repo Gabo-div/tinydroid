@@ -7,7 +7,7 @@ use crate::vm::*;
 use std::rc::Rc;
 
 #[derive(Default)]
-pub struct Ui { pub bar: u8, pub text: (String, String), pub toast: Option<(String, u64)>, pub at: u64, /* say how many pictures there were in the last second */ pub meter: bool, /* notifications */ pub notes: u32, /* the clock has twelve hours */ pub noon: bool, /* it begins on the right */ pub back: bool, seen: (u32, u64) }
+pub struct Ui { pub bar: u8, pub text: (String, String), pub toast: Option<(String, u64)>, pub at: u64, /* say how many pictures there were in the last second */ pub meter: bool, /* and nothing about memory */ pub bare: bool, /* notifications */ pub notes: u32, /* the clock has twelve hours */ pub noon: bool, /* it begins on the right */ pub back: bool, seen: (u32, u64) }
 pub fn bar_h(vm: &Vm) -> i32 { 24 * vm.ext.fw.screen.dpi / 160 }
 
 /// Refresh clock and memory readout; damages the bar when the text changed.
@@ -18,20 +18,23 @@ pub fn tick(vm: &mut Vm) {
     vm.ext.fw.ui.at = now + 1_000_000_000;
     let s = vm.host.wall_ms() / 1000;
     let m = ((s + crate::zone::offset(vm, s)) / 60).rem_euclid(1440);
-    // the same number as in the title of the window, and beside it what the computer keeps of files as long as it has room
-    let (own, files) = match vm.host.shown() { (0, _) => { let (r, p) = vm.host.rss_kb(); (if p != 0 { p } else { r }, 0) } s => s };
-    let mb = |kb: u64| format!("{:.0} MB", kb as f64 / 1024.);
-    let mut t = (if vm.ext.fw.ui.noon { format!("{}:{:02}", (m / 60 + 11) % 12 + 1, m % 60) } else { format!("{:02}:{:02}", m / 60, m % 60) }, if own == 0 { String::new() } else if files < 4096 { mb(own) } else { format!("{} + cache {}", mb(own), mb(files)) });
-    // what others need for us is said, too, but it is not ours
-    let web = super::web::memory(vm);
-    if web != 0 { t.1 = format!("{} + web {:.0} MB", t.1, web as f64 / 1024.); }
-    if vm.ext.fw.ui.meter {
+    let clock = if vm.ext.fw.ui.noon { format!("{}:{:02}", (m / 60 + 11) % 12 + 1, m % 60) } else { format!("{:02}:{:02}", m / 60, m % 60) };
+    let rate = vm.ext.fw.ui.meter.then(|| {
         let (n, since) = std::mem::replace(&mut vm.ext.fw.ui.seen, (vm.ext.fw.screen.seq, now));
-        // the picture of this text does not count
-        let k = vm.ext.fw.screen.seq.wrapping_sub(n) as f64 * 1e9 / (now - since).max(1) as f64;
-        t.1 = format!("{:.0} fps   {}", if k < 1.5 { 0. } else { k }, t.1);
-    }
+        vm.ext.fw.screen.seq.wrapping_sub(n) as f64 * 1e9 / (now - since).max(1) as f64
+    });
+    // the same number as in the title of the window
+    let ram = (!vm.ext.fw.ui.bare).then(|| { let (own, files) = match vm.host.shown() { (0, _) => { let (r, p) = vm.host.rss_kb(); (if p != 0 { p } else { r }, 0) } s => s }; (own, files, super::web::memory(vm)) });
+    let t = (clock, figures(rate, ram));
     if t != vm.ext.fw.ui.text { vm.ext.fw.ui.text = t; damage_bar(vm); }
+}
+/// What stands beside the clock, if somebody wants to see it: how many pictures there were in a second, and how much memory is used, in KiB: ours, what the computer keeps of files as
+/// long as it has room, and what others need for us, which is not ours
+fn figures(rate: Option<f64>, ram: Option<(u64, u64, u64)>) -> String {
+    // the picture of this text does not count
+    let rate = rate.map(|k| format!("{:.0} fps", if k < 1.5 { 0. } else { k }));
+    let ram = ram.map(|(own, files, web)| [("", own, 1), ("cache ", files, 4096), ("web ", web, 1)].iter().filter(|x| x.1 >= x.2).map(|(n, kb, _)| format!("{n}{:.0} MB", *kb as f64 / 1024.)).collect::<Vec<_>>().join(" + "));
+    [rate, ram].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("   ")
 }
 /// `n`: 12, 24, or 0 for what the language of the device has
 pub fn hours(vm: &mut Vm, n: i32, back: bool) {
@@ -122,5 +125,23 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
         o.rrect(&Rect::new(x, y, x + bw, y + bh), &[(24. * d, 24. * d); 4], true);
         r.path(&o, &Paint { color: 0xf0323_232, flags: F_AA, ..Default::default() });
         for (i, l) in lines.iter().enumerate() { r.text(l, (w - l.width) / 2., y + 13. * d + lh * i as f32 + 14.2 * d, &p); }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::figures;
+    #[test]
+    fn what_stands_beside_the_clock() {
+        assert_eq!(figures(None, Some((39_000, 0, 0))), "38 MB");
+        // a few files are not worth a word
+        assert_eq!(figures(None, Some((39_000, 4000, 0))), "38 MB");
+        assert_eq!(figures(None, Some((39_000, 8 << 10, 140 << 10))), "38 MB + cache 8 MB + web 140 MB");
+        assert_eq!(figures(Some(59.6), Some((39_000, 0, 140 << 10))), "60 fps   38 MB + web 140 MB");
+        // the picture of this text does not count
+        assert_eq!(figures(Some(1.2), None), "0 fps");
+        assert_eq!(figures(None, None), "");
+        // not every host knows how much it is
+        assert_eq!(figures(Some(30.), Some((0, 0, 0))), "30 fps");
     }
 }

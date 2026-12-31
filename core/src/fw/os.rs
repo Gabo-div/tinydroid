@@ -390,7 +390,7 @@ pub fn register(n: &mut Nats) {
     n.n("loud", |vm, _| { vm.ext.fw.audio.again(); Ok(0) });
     n.n("spoken", |vm, a| { let l = crate::natives::world::spoken(crate::natives::bundle::data(vm), &vm.str_get(a.r(0))); Ok(vm.str_new(&l) as u64) });
     n.n("hours", |vm, a| { super::sysui::hours(vm, a.i(0), a.z(1)); Ok(0) });
-    n.n("pulse", |vm, a| { vm.ext.fw.pulse.set(a.u(0), a.z(2)); if std::mem::replace(&mut vm.ext.fw.ui.meter, a.z(1)) != a.z(1) { super::sysui::damage_bar(vm); } vm.ext.fw.ui.at = 0; Ok(0) });
+    n.n("pulse", |vm, a| { vm.ext.fw.pulse.set(a.u(0), a.z(3)); let (meter, bare) = (a.z(1), !a.z(2)); let u = &mut vm.ext.fw.ui; if (u.meter, u.bare) != (meter, bare) { (u.meter, u.bare) = (meter, bare); super::sysui::damage_bar(vm); } vm.ext.fw.ui.at = 0; Ok(0) });
     n.n("stats", |vm, _| { let v = [vm.insns as i64, vm.ext.fw.frames as i64, vm.ext.fw.draw_ops as i64]; Ok(vm.arr_longs(&v) as u64) });
     n.n("host", |vm, a| {
         let s = vm.str_get(a.r(0));

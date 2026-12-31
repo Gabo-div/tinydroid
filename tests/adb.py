@@ -493,6 +493,29 @@ def home(d):
         if m: tap(m[0][1]); d.ok('a finger there opens that one, too', page('Settings'), d.out('dumpsys window | grep mCurrentFocus'))
         d.p.terminate(); d.p.wait()
 
+def bar(d):
+    """How much memory is used stands in the status bar, until somebody turns that off in the settings"""
+    def places(): return {t: ((int(l) + int(r)) // 2, (int(o) + int(u)) // 2) for t, l, o, r, u in re.findall(r'text="([^"]+)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.out('uiautomator dump /dev/tty'))}
+    def tap(at): d.sh('input tap %d %d' % at)
+    def settings():
+        """The settings, at their end"""
+        d.sh('am start -a android.intent.action.MAIN -c android.intent.category.HOME'); d.front(HOME); tap(places()['Settings']); d.until(lambda: f'{HOME}/{HOME}.Settings}}' in d.out('dumpsys window | grep mCurrentFocus'))
+        for _ in range(4): d.sh('input swipe 360 1150 360 150 60')
+        time.sleep(1.2)
+    def ink():
+        """How many points of the bar are as white as its letters, between the clock and the signs"""
+        b = d.raw('exec-out', 'screencap').stdout; w = struct.unpack('<I', b[:4])[0]; rows = [b[16 + (y * w + 170) * 4:16 + (y * w + w - 104) * 4] for y in range(6, 42)]
+        return sum(min(p) > 225 for r in rows for p in zip(r[::4], r[1::4], r[2::4]))
+    def prefs(): f = f'{d.dir}/data/data/system/prefs'; return open(f).read().split() if os.path.exists(f) else []
+    settings(); l = places(); d.ok('it is there as it comes', d.until(lambda: ink() > 60), ink())
+    if not d.ok('and has a line there', 'Show RAM' in l and 'Show FPS' in l, l): return
+    tap(l['Show RAM']); d.ok('gone', d.until(lambda: ink() == 0, 5), ink()); d.ok('somebody has chosen that', 'ram=0' in prefs(), prefs())
+    tap(l['Show FPS']); d.ok('pictures are counted there all the same', d.until(lambda: ink() > 20, 5), ink()); tap(l['Show FPS']); d.ok('and not any more', d.until(lambda: ink() == 0, 5), ink())
+    with d.away(): pass
+    settings(); time.sleep(1.2); d.eq('it stays away after a new start', ink(), 0)
+    # (there may be more on the page by now)
+    tap(places()['Show RAM']); d.ok('there again', d.until(lambda: ink() > 60, 5), ink()); d.ok('as if nobody had chosen anything', not any(x.startswith('ram=') for x in prefs()), prefs())
+
 def network(d):
     """Where the computer is for an app, `adb reverse` and `adb forward`"""
     import http.server, socketserver
@@ -940,7 +963,7 @@ def decoder():
     """core/examples/avc.rs, which makes pictures of a stream"""
     if not getattr(decoder, 'at', None): subprocess.run(['cargo', 'build', '--profile', 'quick', '-q', '-p', 'tinydroid-core', '--example', 'avc'], cwd=HERE, check=True, capture_output=True); decoder.at = f'{HERE}/target/quick/examples/avc'
     return decoder.at
-PARTS = (quiet, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, home, film, record, network, wifi, streams, tools)
+PARTS = (quiet, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, home, bar, film, record, network, wifi, streams, tools)
 def helper():
     """tests/beside, as people get it"""
     o, src = f'{HERE}/target/beside.apk', f'{HERE}/tests/beside'

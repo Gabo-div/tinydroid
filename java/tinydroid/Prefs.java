@@ -40,6 +40,9 @@ public final class Prefs {
     /** Does the status bar say how many pictures there were? */
     public static boolean meter() { return get("meter", "0").equals("1"); }
     public static void meter(boolean on) { put("meter", on ? "1" : "0"); apply(); }
+    /** And how much memory is used? */
+    public static boolean ram() { return !get("ram", "1").equals("0"); }
+    public static void ram(boolean on) { put("ram", on ? null : "0"); apply(); }
 
     /** Does everything go to the disk at once, as on a phone? If not, caches stay in memory. The host reads it when the next app starts. */
     public static boolean safe() { return get("safe", "0").equals("1"); }
@@ -185,7 +188,7 @@ public final class Prefs {
      *  because it looks at the clock for everything that moves, nothing gets faster. */
     static int hz() { int n = Sys.display()[3]; return n > 60 && unity ? 60 : n; }
     /** A game gets an even beat, unless somebody has chosen another one. */
-    static void start() { int n = fps() == 0 && playing ? 60 : fps(); Sys.pulse(n, meter(), playing); Sys.host("fps " + n); }
+    static void start() { int n = fps() == 0 && playing ? 60 : fps(); Sys.pulse(n, meter(), ram(), playing); Sys.host("fps " + n); }
     private static void apply() {
         start();
         // it keeps the time between two pictures of the moment it was made

@@ -14,7 +14,7 @@ import tinydroid.Stats;
 
 import static tinydroid.Sys.tr;
 
-/** What can be chosen: how many pictures a second, whether games may take what they want, and whether the status bar counts pictures. */
+/** What can be chosen: how many pictures a second, whether games may take what they want, and what the status bar shows. */
 public class Settings extends Activity {
     private final List<Runnable> marks = new ArrayList<>();
     private int dp(float v) { return Math.round(v * getResources().getDisplayMetrics().density); }
@@ -73,6 +73,7 @@ public class Settings extends Activity {
         row(l, tr("Language and time"), tr("Language, region, time zone and clock. Until you choose something, they are the same as on this computer."), false, null, () -> startActivity(new android.content.Intent().setClassName("android", "tinydroid.Place")));
         section(l, tr("Status bar"));
         row(l, tr("Show FPS"), tr("How many frames were really shown in the last second."), false, Prefs::meter, () -> Prefs.meter(!Prefs.meter()));
+        row(l, tr("Show RAM"), tr("How much RAM the app uses at the moment."), false, Prefs::ram, () -> Prefs.ram(!Prefs.ram()));
         if (Stats.can()) {
             section(l, tr("Statistics"));
             row(l, tr("Send statistics"), tr("Once a day: how well Tinydroid ran, which apps crashed, and what kind of computer it runs on."), false, Stats::on, () -> Stats.on(!Stats.on()));

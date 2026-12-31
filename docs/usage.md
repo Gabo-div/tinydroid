@@ -159,6 +159,8 @@ In the console, `fps 120` sets it, and `rate 5` counts for five seconds how many
 
 If an app is too heavy for the chosen rate, it gets an even fraction of it, for example 60 instead of 120. Games do not: each of their frames is shown as soon as it is there.
 
+The status bar shows how much RAM is in use. Under "Status bar" in Settings one line hides that, and another one shows the frame rate beside it.
+
 ## Rotation, full screen and keys
 
 The device turns when an app asks for it. Rotation and full screen are remembered for each app.

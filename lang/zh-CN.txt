@@ -221,6 +221,12 @@ Show FPS
 How many frames were really shown in the last second.
 过去一秒内实际显示的帧数。
 
+Show RAM
+显示内存用量
+
+How much RAM the app uses at the moment.
+应用当前使用的内存。
+
 Statistics
 统计信息
 

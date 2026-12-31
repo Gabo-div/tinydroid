@@ -96,6 +96,7 @@ final class Realm {
                 for (Realm r; (r = tests(p.on.packageName)) != null; ) { heir(r.n); stop(p.on.packageName, null); try { all.wait(); } catch (InterruptedException e) { } }
                 n = enroll(p.on.processName, p);
             }
+            if (p.still) new Handler(Boot.looper).post(Wm.get()::scales);
             run(n, p.on.processName);
         }, p.on.processName).start();
     }
@@ -117,6 +118,8 @@ final class Realm {
     static Realm helper(String pkg) { synchronized (all) { Realm r = tests(pkg); return r == null || r.over || r.app == null ? null : r; } }
     /** The tests that the current thread belongs to, null: it belongs to the app */
     static Probe guest() { int n = now(); if (n == 0) return null; synchronized (all) { return all.get(n).guest; } }
+    /** Does any running helper want animations off? */
+    static boolean still() { synchronized (all) { for (Realm r : all) if (r != null && !r.over && r.guest != null && r.guest.still) return true; } return false; }
     /** The class loader of the app, also while its Application is being made */
     static ClassLoader classes() { return Boot.thread.getPackageInfoNoCheck(Pm.get().app.applicationInfo, Am.compat()).getClassLoader(); }
     /** What the app has besides its own */
@@ -197,7 +200,7 @@ final class Realm {
         synchronized (all) { r.over = true; if (r.app == null) next = null; all.notifyAll(); }
         if (r.app != null) r.bury();
         // (what others make of its end waits for the main thread, and this comes behind it)
-        if (r.guest != null) new Handler(Boot.looper).post(() -> { synchronized (all) { r.guest = null; all.notifyAll(); } for (Runnable x : r.after) x.run(); });
+        if (r.guest != null) { boolean s = r.guest.still; new Handler(Boot.looper).post(() -> { synchronized (all) { r.guest = null; all.notifyAll(); } if (s) Wm.get().scales(); for (Runnable x : r.after) x.run(); }); }
     }
     /** Everybody hears that it is over, and what it had goes. */
     private void bury() {

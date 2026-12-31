@@ -1,11 +1,9 @@
 package tinydroid;
 
-import android.app.Application;
 import android.content.Context;
 import android.content.pm.PackageManager;
 import android.content.res.TypedArray;
 import android.graphics.Matrix;
-import android.provider.Settings;
 import android.view.SurfaceControl;
 import android.view.WindowManager;
 import android.view.animation.*;
@@ -36,22 +34,18 @@ final class Trips {
     /** It gets dark behind this one, or light again. */
     static void dim(SurfaceControl s, Wm.Win w, boolean in) {
         Trips t = of(w, in);
-        int ms = t != null ? t.ms : (int) (DARK * scale());
+        int ms = t != null ? t.ms : (int) (DARK * Wm.scale(0));
         if (ms == 0) return;
         if (in) come(s, FADES, ms); else go(s, GOES, ms);
-    }
-    /** Somebody has set how much longer than usual it takes. 0: nothing of this, as people have it who test an app */
-    private static float scale() {
-        Application a = Boot.thread.getApplication();
-        return a == null ? 0 : Math.max(0, Math.min(20, Settings.Global.getFloat(a.getContentResolver(), Settings.Global.WINDOW_ANIMATION_SCALE, 1)));
     }
     private static Trips of(Wm.Win w, boolean in) {
         int style = w.a.windowAnimations;
         if (style == 0 || w.on != null || w.a.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION) return null;
-        float k = scale();
+        float k = Wm.scale(0);
         if (k == 0) return null;
         try {
             Context c = Boot.thread.getApplication();
+            if (c == null) return null;
             if (w.a.packageName != null && !w.a.packageName.equals(c.getPackageName())) c = c.createPackageContext(w.a.packageName, 0);
             TypedArray l = c.obtainStyledAttributes(style, STYLE);
             int id = l.getResourceId(in ? 0 : 1, 0);

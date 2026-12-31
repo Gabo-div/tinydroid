@@ -318,7 +318,8 @@ final class Adb {
         boolean w = false;
         for (int k = 2; k < a.length; k++) switch (a[k]) {
             case "-w": w = true; break;
-            case "--no-window-animation": case "--no_window_animation": case "--no-hidden-api-checks": case "--no-test-api-access": case "--no-isolated-storage": break;
+            case "--no-window-animation": case "--no_window_animation": i.putExtra(Probe.STILL, true); break;
+            case "--no-hidden-api-checks": case "--no-test-api-access": case "--no-isolated-storage": break;
             case "-r": case "-m": form = a[k]; i.putExtra(Probe.FORM, form); break;
             case "-e": if (k + 2 >= a.length) return fail("Error: Argument expected after \"-e\""); i.putExtra(a[k + 1], a[k + 2]); k += 2; break;
             case "-p": case "-f": case "--user": case "--abi": k++; break;

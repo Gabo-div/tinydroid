@@ -59,6 +59,7 @@ public abstract class Settings extends Binder implements IContentProvider {
         if (at.equals("system/time_12_24")) Boot.counts();
         if (at.equals("global/airplane_mode_on")) Radio.flies();
         if (at.equals("global/wifi_on")) Radio.follow();
+        if (at.equals("global/animator_duration_scale")) Wm.get().scales();
         // the names Android has for the rate of the screen
         if (at.equals("system/peak_refresh_rate") || at.equals("system/min_refresh_rate")) try { Prefs.fps(x == null ? 0 : Math.round(Float.parseFloat(x))); } catch (NumberFormatException e) { }
         try { ((IContentService) Services.get("content")).notifyChange(new Uri[] { Uri.parse("content://settings/" + at) }, null, false, 0, 0, Build.VERSION.SDK_INT, "android"); } catch (RemoteException e) { }

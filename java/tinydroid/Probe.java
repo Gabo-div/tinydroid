@@ -18,7 +18,7 @@ import java.util.*;
  * what they say goes to whoever has asked for them, at once, and to nobody else, since it may be meant for him alone.
  */
 final class Probe extends IInstrumentationWatcher.Stub {
-    static final String START = "tinydroid.instrument", FORM = "tinydroid.form";
+    static final String START = "tinydroid.instrument", FORM = "tinydroid.form", STILL = "tinydroid.still";
     /** What has been said since the start, in pieces with their length before them. The last one is empty. */
     static final File SAID = new File("/data/system/instrument");
     /** The one that runs now, or null */
@@ -27,6 +27,7 @@ final class Probe extends IInstrumentationWatcher.Stub {
     final Bundle args;
     /** As the options of `am instrument` say it: "-r" all that there is, "-m" the same as a protocol buffer, null what people read */
     private final String form;
+    final boolean still;
     private boolean over;
     private OutputStream out;
     /** Beside the app: the package that has nothing to show, its file, and who hears what is said, null if nobody waits */
@@ -43,7 +44,11 @@ final class Probe extends IInstrumentationWatcher.Stub {
         args = b == null ? new Bundle() : new Bundle(b);
         form = args.getString(FORM);
         args.remove(FORM);
+        still = args.getBoolean(STILL);
+        args.remove(STILL);
     }
+    /** Do any running tests want animations off? */
+    static boolean still() { return now != null && now.still || Realm.still(); }
     /** Is this what the app was started for? */
     static Probe asked(String uri) {
         if (!uri.contains("action=" + START)) return null;

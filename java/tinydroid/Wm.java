@@ -620,10 +620,29 @@ public abstract class Wm extends IWindowManager.Stub {
     }
 
     // ---- IWindowManager ----
-    public IWindowSession openSession(IWindowSessionCallback cb) { if (session == null) { session = Sys.implement(Session.class); session.wm = this; } return session; }
-    public float getAnimationScale(int w) { return 1f; }
-    public float[] getAnimationScales() { return new float[] { 1f, 1f, 1f }; }
-    public float getCurrentAnimatorScale() { return 1f; }
+    private static final String[] SCALES = { "window_animation_scale", "transition_animation_scale", "animator_duration_scale" };
+    private final ArrayList<IWindowSessionCallback> cbs = new ArrayList<>();
+    /** How much longer than usual an animation takes (0: window, 1: transition, 2: animator). 0: off, as people have it who test an app. */
+    static float scale(int w) {
+        if (Probe.still()) return 0;
+        String s = w >= 0 && w < SCALES.length ? Settings.get().get("global", SCALES[w]) : null;
+        if (s == null) return 1;
+        try { float f = Float.parseFloat(s); return Float.isNaN(f) ? 1 : Math.max(0, Math.min(20, f)); } catch (NumberFormatException e) { return 1; }
+    }
+    void scales() {
+        float k = getCurrentAnimatorScale();
+        ArrayList<IWindowSessionCallback> l;
+        synchronized (cbs) { l = new ArrayList<>(cbs); }
+        for (IWindowSessionCallback c : l) try { c.onAnimatorScaleChanged(k); } catch (RemoteException e) { }
+    }
+    public IWindowSession openSession(IWindowSessionCallback cb) {
+        if (cb != null) synchronized (cbs) { cbs.add(cb); }
+        if (session == null) { session = Sys.implement(Session.class); session.wm = this; }
+        return session;
+    }
+    public float getAnimationScale(int w) { return scale(w); }
+    public float[] getAnimationScales() { return new float[] { scale(0), scale(1), scale(2) }; }
+    public float getCurrentAnimatorScale() { return scale(2); }
     public void getInitialDisplaySize(int d, Point p) { int[] s = Sys.display(); p.set(s[0], s[1]); }
     public void getBaseDisplaySize(int d, Point p) { getInitialDisplaySize(d, p); }
     public int getInitialDisplayDensity(int d) { return Sys.display()[2]; }

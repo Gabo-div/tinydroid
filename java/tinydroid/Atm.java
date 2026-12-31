@@ -46,6 +46,8 @@ public abstract class Atm extends IActivityTaskManager.Stub {
     }
     /** Does this belong to the activity in front? */
     boolean front(IBinder t) { return resumed != null && resumed.token == t; }
+    /** Is this activity currently visible on the screen? */
+    boolean visible(IBinder t) { Act a = of(t); return a != null && a.visible && !a.finishing; }
     synchronized ActivityInfo info(IBinder t) { Act a = of(t); return a == null ? null : a.info; }
     /** Place in the stack; windows of nobody go in front. */
     int level(IBinder t) { int i = 0; for (Act a : stack) { if (a.token == t) return i; i++; } return Integer.MAX_VALUE; }
@@ -548,7 +550,7 @@ public abstract class Atm extends IActivityTaskManager.Stub {
             send(x);
             return;
         }
-        if (t == null && away) { for (Act a : stack) if (a.state == PAUSED && !a.finishing) { a.state = STOPPED; a.visible = false; ClientTransaction x = tx(a); x.setLifecycleStateRequest(StopActivityItem.obtain(0)); send(x); } return; }
+        if (t == null && away) { boolean hid = false; for (Act a : stack) if (a.state == PAUSED && !a.finishing) { a.state = STOPPED; a.visible = false; hid = true; ClientTransaction x = tx(a); x.setLifecycleStateRequest(StopActivityItem.obtain(0)); send(x); } if (hid) new Handler(Boot.looper).post(Wm.get()::redim); return; }
         if (t == null) { leave("home"); return; }
         if (resumed == t) return;
         // (the first one comes together with the app)
@@ -568,10 +570,12 @@ public abstract class Atm extends IActivityTaskManager.Stub {
             if (t.results != null) { x.addCallback(ActivityResultItem.obtain(t.results)); t.results = null; }
         }
         if (t.state != PAUSED) t.enters = true;
+        boolean was = t.visible;
         t.visible = true;
         t.state = RESUMED;
         x.setLifecycleStateRequest(ResumeActivityItem.obtain(Am.PROC_TOP, true));
         send(x);
+        if (!was) new Handler(Boot.looper).post(Wm.get()::redim);
         if (stay) Wm.get().turned(t.token);
         Wm.get().focusApp(t.token);
     }
@@ -635,13 +639,15 @@ public abstract class Atm extends IActivityTaskManager.Stub {
         }
     }
     private synchronized void cover(Act a) {
+        boolean hid = false;
         for (Act b : new ArrayList<>(stack)) if (b != a && b.state == PAUSED && !b.finishing && b != resumed) {
             if (a != null && clear(a)) continue;
-            b.state = STOPPED; b.visible = false;
+            b.state = STOPPED; b.visible = false; hid = true;
             ClientTransaction x = tx(b);
             x.setLifecycleStateRequest(StopActivityItem.obtain(0));
             send(x);
         }
+        if (hid) new Handler(Boot.looper).post(Wm.get()::redim);
     }
     static boolean translucent(Act a) {
         android.content.res.TypedArray ta = null;

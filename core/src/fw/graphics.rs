@@ -82,13 +82,12 @@ impl Drop for Cv { fn drop(&mut self) { if let (Some(h), Some(r)) = (&self.heir,
 /// Pictures that nobody needs any more go only with a cycle of the collector, which does not know how large they are. It is asked for when many
 /// have come since the last one: soon if that takes little of the time, in any case before they take much of the memory.
 fn crowded(vm: &mut Vm) {
-    let (p, now) = (PIXELS.load(std::sync::atomic::Ordering::Relaxed), vm.host.now());
+    let (p, now, roomy) = (PIXELS.load(std::sync::atomic::Ordering::Relaxed), vm.host.now(), vm.roomy());
     let h = &mut vm.heap;
     h.pixels.0 = h.pixels.0.min(p);
     h.pixels.1 = h.pixels.1.min(p);
     let more = p - h.pixels.0;
-    // (games have as much memory as they want)
-    let (most, some, few) = if vm.ext.fw.game { (96 << 20, 24 << 20, 12 << 20) } else { (24 << 20, 6 << 20, 3 << 20) };
+    let (most, some, few) = if roomy { (96 << 20, 24 << 20, 12 << 20) } else { (24 << 20, 6 << 20, 3 << 20) };
     // (they are looked for as quickly as it goes already, and still there are more and more)
     let most = if h.steps.press { most / 2 } else { most };
     if more > most { h.pixels = (p, p); h.flood = h.want > 1 || h.hurries(); h.want = 2; h.gc_request = true; }
@@ -111,6 +110,7 @@ const NEW: (u64, u32) = (1_500_000_000, 30);
 /// Photos that were not drawn for a while are packed or leave their pixels. What is on the screen stays as long as nothing moves.
 pub fn leave(vm: &mut Vm, now: u64) {
     use std::sync::atomic::Ordering::Relaxed;
+    if vm.roomy() { return vm.ext.fw.photos.retain(|s| s.b.strong_count() > 0); }
     let (turn, eager) = (TURN.load(Relaxed), EAGER.load(Relaxed));
     vm.ext.fw.photos.retain_mut(|s| {
         let Some(b) = s.b.upgrade() else { return false };
@@ -927,14 +927,14 @@ pub fn register(n: &mut Nats) {
     for s in ["nOutput", "nRequestPositionUpdates", "nSetProjectBackwards", "nSetProjectionReceiver", "nSetUsageHint"] { n.n(s, |_, _| Ok(0)); }
     n.n("nGetUsageSize", |_, a| Ok(std::mem::size_of::<Node>() as u64 + nd(a).ops.len() as u64 * 64));
     n.n("nGetAllocatedSize", |_, a| Ok(std::mem::size_of::<Node>() as u64 + nd(a).ops.len() as u64 * 64));
-    macro_rules! prop { ($g:expr, $s:expr, $f:ident, F) => { n.n($g, |_, a| Ok(nd(a).$f.to_bits() as u64)); n.n($s, |_, a| { let mut n = nd(a); let v = a.f(2); let c = n.$f != v; n.$f = v; Ok(c as u64) }); };
-        ($g:expr, $s:expr, $f:ident, I) => { n.n($g, |_, a| Ok(nd(a).$f as u32 as u64)); n.n($s, |_, a| { let mut n = nd(a); let v = a.i(2); let c = n.$f != v; n.$f = v; Ok(c as u64) }); };
-        ($g:expr, $s:expr, $f:ident, Z) => { n.n($g, |_, a| Ok(nd(a).$f as u64)); n.n($s, |_, a| { let mut n = nd(a); let v = a.z(2); let c = n.$f != v; n.$f = v; Ok(c as u64) }); } }
+    macro_rules! prop { ($g:expr, $s:expr, $f:ident, F) => { n.n($g, |_, a| Ok(nd(a).$f.to_bits() as u64)); n.n($s, |_, a| { let mut n = nd(a); let v = a.f(2); let c = n.$f != v; if c { n.$f = v; } Ok(c as u64) }); };
+        ($g:expr, $s:expr, $f:ident, I) => { n.n($g, |_, a| Ok(nd(a).$f as u32 as u64)); n.n($s, |_, a| { let mut n = nd(a); let v = a.i(2); let c = n.$f != v; if c { n.$f = v; } Ok(c as u64) }); };
+        ($g:expr, $s:expr, $f:ident, Z) => { n.n($g, |_, a| Ok(nd(a).$f as u64)); n.n($s, |_, a| { let mut n = nd(a); let v = a.z(2); let c = n.$f != v; if c { n.$f = v; } Ok(c as u64) }); } }
     prop!("nGetAlpha", "nSetAlpha", alpha, F); prop!("nGetElevation", "nSetElevation", elev, F); prop!("nGetTranslationX", "nSetTranslationX", tx, F); prop!("nGetTranslationY", "nSetTranslationY", ty, F); prop!("nGetTranslationZ", "nSetTranslationZ", tz, F);
     prop!("nGetRotation", "nSetRotation", rot, F); prop!("nGetRotationX", "nSetRotationX", rx, F); prop!("nGetRotationY", "nSetRotationY", ry, F); prop!("nGetScaleX", "nSetScaleX", sx, F); prop!("nGetScaleY", "nSetScaleY", sy, F); prop!("nGetCameraDistance", "nSetCameraDistance", cam, F);
     prop!("nGetLeft", "nSetLeft", l, I); prop!("nGetTop", "nSetTop", t, I); prop!("nGetRight", "nSetRight", r, I); prop!("nGetBottom", "nSetBottom", b, I);
     prop!("nGetClipToBounds", "nSetClipToBounds", clip, Z); prop!("nGetClipToOutline", "nSetClipToOutline", clip_outline, Z); prop!("nHasOverlappingRendering", "nSetHasOverlappingRendering", overlap, Z);
-    n.n("nSetLeftTopRightBottom", |_, a| { let mut n = nd(a); let v = (a.i(2), a.i(3), a.i(4), a.i(5)); let c = (n.l, n.t, n.r, n.b) != v; n.l = v.0; n.t = v.1; n.r = v.2; n.b = v.3; Ok(c as u64) });
+    n.n("nSetLeftTopRightBottom", |_, a| { let mut n = nd(a); let v = (a.i(2), a.i(3), a.i(4), a.i(5)); let c = (n.l, n.t, n.r, n.b) != v; if c { (n.l, n.t, n.r, n.b) = v; } Ok(c as u64) });
     n.n("nOffsetLeftAndRight", |_, a| { let mut n = nd(a); n.l += a.i(2); n.r += a.i(2); Ok(1) });
     n.n("nOffsetTopAndBottom", |_, a| { let mut n = nd(a); n.t += a.i(2); n.b += a.i(2); Ok(1) });
     n.n("nGetWidth", |_, a| { let n = nd(a); Ok((n.r - n.l) as u32 as u64) });
@@ -953,7 +953,7 @@ pub fn register(n: &mut Nats) {
     n.n("nGetAnimationMatrix", |_, a| match nd(a).anim { Some(m) => { *mx(a.j(2)) = m; Ok(1) } None => Ok(0) });
     n.n("nSetClipBounds", |_, a| { nd(a).clipr = Some(IRect::new(a.i(2), a.i(3), a.i(4), a.i(5))); Ok(1) });
     n.n("nSetClipBoundsEmpty", |_, a| { nd(a).clipr = None; Ok(1) });
-    n.n("nSetLayerType", |_, a| { let mut n = nd(a); let c = n.layer != a.i(2) as u8; n.layer = a.i(2) as u8; Ok(c as u64) });
+    n.n("nSetLayerType", |_, a| { let mut n = nd(a); let c = n.layer != a.i(2) as u8; if c { n.layer = a.i(2) as u8; } Ok(c as u64) });
     n.n("nGetLayerType", |_, a| Ok(nd(a).layer as u64));
     n.n("nSetLayerPaint", |_, a| { nd(a).lpaint = osnap(a.j(2)); Ok(1) });
     n.n("nSetOutlineRoundRect", |_, a| { nd(a).outline = Outline::Round(IRect::new(a.i(2), a.i(3), a.i(4), a.i(5)), a.f(6), a.f(7)); Ok(1) });

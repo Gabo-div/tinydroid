@@ -143,6 +143,14 @@ public class Main extends Activity {
                 View v = new View(this); v.setBackgroundColor(Color.WHITE); setContentView(v); say("still");
                 v.setOnTouchListener((w, e) -> { w.setBackgroundColor(e.getAction() == MotionEvent.ACTION_DOWN ? Color.BLUE : Color.WHITE); return true; });
             }); break;
+            // a window over this one, in the lower part of the screen: it comes from below and goes there again
+            case "over": runOnUiThread(() -> {
+                android.app.Dialog o = new android.app.Dialog(this); Window w = o.getWindow();
+                w.requestFeature(Window.FEATURE_NO_TITLE); o.setContentView(new View(this));
+                w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.RED)); w.setLayout(-1, 600); w.setGravity(Gravity.BOTTOM); w.setDimAmount(.5f);
+                w.setWindowAnimations(getResources().getIdentifier("Rises", "style", getPackageName()));
+                o.show(); say("over");
+            }); break;
             case "ask": runOnUiThread(() -> requestPermissions(new String[] { "android.permission.READ_CONTACTS" }, 1)); break;
             case "bring": {
                 android.content.pm.PackageInstaller p = getPackageManager().getPackageInstaller();

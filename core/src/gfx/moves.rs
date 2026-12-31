@@ -1,6 +1,6 @@
 //! Trees at random that are changed at random: what is copied and what is painted has to give the same picture as painting everything.
 //! TINYDROID_SEEDS=<first>,<how many> looks at others than usual, TINYDROID_LOUD=1..3 says what happens.
-use super::{canvas::*, damage::{plan, replaced, shift, Walk}, font::*, geom::*, paint::*};
+use super::{canvas::*, damage::{kept, plan, replaced, shift, Walk}, font::*, geom::*, paint::*};
 use std::{cell::RefCell, rc::Rc};
 const W: i32 = 360;
 const H: i32 = 640;
@@ -178,6 +178,60 @@ fn as_if_painted() {
     eprintln!("{count} pictures, {bad} wrong; {moves} of them with something copied; painted {:.0}% of the screen, copied {:.0}%; at most {most} items, diff and plan {:.0} us each", painted as f64 / f, copied as f64 / f, time * 1e6 / count as f64);
     assert_eq!(bad, 0);
     assert!(moves * 4 > count);
+}
+/// A window is over, and its views have let go of all that they had drawn: what was on the last picture can still be painted, and nothing else.
+#[test]
+fn a_window_that_is_over() {
+    let full = IRect::new(0, 0, W, H);
+    let card = |k: i32| node(20, 20 + k * 70, W - 40, 60, vec![Op::RRect(Rect::new(0., 0., (W - 40) as f32, 60.), 16., 16., ink(0xff40_6080 + k as u32 * 0x20_10)), Op::Node(node(8, 8, 40, 40, vec![Op::Oval(Rect::new(0., 0., 40., 40.), ink(!0))]))]);
+    let cards: Vec<N> = (0..8).map(card).collect();
+    cards[3].borrow_mut().alpha = 0.5;
+    cards[5].borrow_mut().tx = 30.;
+    let root = node(0, 0, W, H, std::iter::once(Op::Color(0xffe0_e8f0, SRC_OVER)).chain(cards.iter().map(|c| Op::Node(c.clone()))).collect());
+    let look = |round: u32| { let mut w = Walk::new(round); w.node(&root, &Place::ZERO, full, None); w.end(); };
+    look(6);
+    let (mut was, mut is) = (vec![0u32; (W * H) as usize], vec![0u32; (W * H) as usize]);
+    picture(&root, &mut was, 1280, full);
+    look(7);
+    // one of them came after that picture, and one had something else on it
+    let late = node(0, 0, W, 300, vec![Op::Color(0xff00_0000, SRC_OVER)]);
+    replaced(&mut cards[2].borrow_mut(), Rc::new(vec![Op::Node(late.clone())]), 7);
+    let mut l = vec![];
+    all(&root, &mut l);
+    for n in &l { let mut n = n.borrow_mut(); replaced(&mut n, Rc::new(vec![]), 7); n.valid = false; }
+    let k = kept(&root, 7).expect("it was there");
+    picture(&k, &mut is, 1280, full);
+    assert!(is == was);
+    assert!(kept(&late, 7).is_none() && kept(&root, 8).is_none());
+}
+/// All of it, painted once
+fn whole(root: &N) -> Vec<u32> { let full = IRect::new(0, 0, W, H); let mut px = vec![0u32; (W * H) as usize]; let mut w = Walk::new(1); w.node(root, &Place::ZERO, full, None); w.end(); picture(root, &mut px, 1280, full); px }
+/// A sheet has slid out of its window, somebody puts it back for the next time, and the window goes: it goes as it was on the last picture. The same for one that has faded or was cut off, and for what is in it.
+#[test]
+fn what_was_put_back() {
+    let full = IRect::new(0, 0, W, H);
+    type Do = fn(&mut Node, bool);
+    let ways: [Do; 7] = [|n, on| n.ty = if on { 600. } else { 0. }, |n, on| n.alpha = if on { 0.1 } else { 1. }, |n, on| (n.sx, n.sy) = if on { (0.2, 0.2) } else { (1., 1.) }, |n, on| n.reveal = on.then_some((150., 200., 40.)),
+        |n, on| n.clipr = on.then_some(IRect::new(0, 0, 30, 30)), |n, on| n.t = if on { 500 } else { 60 }, |n, on| n.anim = on.then(|| Matrix::translate(200., 0.))];
+    for (i, set) in ways.iter().enumerate() {
+        let leaf = node(10, 10, 100, 100, vec![Op::Color(0xff20_4060, SRC_OVER)]);
+        let sheet = node(20, 60, 320, 440, vec![Op::Color(!0, SRC_OVER), Op::Node(leaf.clone())]);
+        let root = node(0, 0, W, H, vec![Op::Node(sheet.clone())]);
+        for n in [&sheet, &leaf] {
+            set(&mut n.borrow_mut(), true);
+            let look = |round: u32| { let mut w = Walk::new(round); w.node(&root, &Place::ZERO, full, None); w.end(); };
+            let mut was = vec![0u32; (W * H) as usize];
+            look(6);
+            look(7);
+            picture(&root, &mut was, 1280, full);
+            set(&mut n.borrow_mut(), false);
+            assert!(whole(&kept(&root, 7).expect("it was there")) == was, "way {i}");
+            // from the next picture on it is what it is now
+            look(8);
+            picture(&root, &mut was, 1280, full);
+            assert!(whole(&kept(&root, 8).unwrap()) == was, "way {i}, afterwards");
+        }
+    }
 }
 /// Which photos are about to be seen: those on the screen and a little beside it, but not those below a page that hides all of it.
 #[test]

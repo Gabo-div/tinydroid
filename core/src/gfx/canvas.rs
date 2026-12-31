@@ -6,6 +6,7 @@ use super::raster::*;
 use std::cell::RefCell;
 use std::rc::Rc;
 
+#[derive(Clone)]
 pub enum Op {
     Save, Restore, Layer(Option<Rect>, u8, Option<Rc<Paint>>),
     Concat(Box<Matrix>), SetMatrix(Box<Matrix>), Translate(f32, f32), Scale(f32, f32),
@@ -40,9 +41,11 @@ pub trait Draw {
 #[derive(Default)]
 pub struct Tex { pub bmp: Option<Rc<Bmp>>, pub m: Matrix, pub alpha: u8, pub mode: u8, pub ver: u32, pub src: Option<Rc<RefCell<crate::fw::view::Surf>>>, pub w: i32, pub h: i32 }
 
-pub struct Node {
-    pub ops: Rc<Vec<Op>>, pub id: u64, pub name: String, pub l: i32, pub t: i32, pub r: i32, pub b: i32, pub tx: f32, pub ty: f32, pub tz: f32, pub elev: f32, pub rot: f32, pub rx: f32, pub ry: f32, pub sx: f32, pub sy: f32, pub pv: Option<(f32, f32)>,
-    pub alpha: f32, pub clip: bool, pub clipr: Option<IRect>, pub overlap: bool, pub anim: Option<Matrix>, pub stat: Option<Matrix>, pub layer: u8, pub lpaint: Option<Rc<Paint>>, pub outline: Outline, pub clip_outline: bool, pub reveal: Option<(f32, f32, f32)>, pub cam: f32, pub dark: bool, pub shc: (u32, u32), pub valid: bool, pub ver: u32, /* where it is on the screen and what it looked like, and in which round that was found out */ pub seen: std::cell::Cell<(IRect, u64, u64)>, pub round: std::cell::Cell<u32>, /* the same for whoever looks for changes; and the list that it had then, if there is another one by now */ pub last: RefCell<Option<Box<super::damage::Last>>>, pub old: RefCell<Option<Rc<Vec<Op>>>>,
+/// Where a node is, and how what it holds is shown
+#[derive(Clone)]
+pub struct Look {
+    pub l: i32, pub t: i32, pub r: i32, pub b: i32, pub tx: f32, pub ty: f32, pub tz: f32, pub elev: f32, pub rot: f32, pub rx: f32, pub ry: f32, pub sx: f32, pub sy: f32, pub pv: Option<(f32, f32)>,
+    pub alpha: f32, pub clip: bool, pub clipr: Option<IRect>, pub overlap: bool, pub anim: Option<Matrix>, pub stat: Option<Matrix>, pub layer: u8, pub lpaint: Option<Rc<Paint>>, pub outline: Outline, pub clip_outline: bool, pub reveal: Option<(f32, f32, f32)>, pub cam: f32, pub dark: bool, pub shc: (u32, u32),
 }
 #[derive(Clone, Default)]
 pub enum Outline { #[default] None, Empty, Round(IRect, f32, f32), Path(Rc<Path>, f32) }
@@ -50,8 +53,11 @@ impl Node {
     pub fn new(name: &str) -> Node {
         thread_local! { static N: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
         let id = N.with(|n| { n.set(n.get() + 1); n.get() });
-        Node { ops: Rc::new(vec![]), id, name: name.into(), l: 0, t: 0, r: 0, b: 0, tx: 0., ty: 0., tz: 0., elev: 0., rot: 0., rx: 0., ry: 0., sx: 1., sy: 1., pv: None, alpha: 1., clip: true, clipr: None, overlap: true, anim: None, stat: None, layer: 0, lpaint: None, outline: Outline::None, clip_outline: false, reveal: None, cam: -8., dark: true, shc: (0xff00_0000, 0xff00_0000), valid: false, ver: 0, seen: Default::default(), round: Default::default(), last: Default::default(), old: Default::default() }
+        let look = Look { l: 0, t: 0, r: 0, b: 0, tx: 0., ty: 0., tz: 0., elev: 0., rot: 0., rx: 0., ry: 0., sx: 1., sy: 1., pv: None, alpha: 1., clip: true, clipr: None, overlap: true, anim: None, stat: None, layer: 0, lpaint: None, outline: Outline::None, clip_outline: false, reveal: None, cam: -8., dark: true, shc: (0xff00_0000, 0xff00_0000) };
+        Node { ops: Rc::new(vec![]), id, name: name.into(), look, valid: false, ver: 0, seen: Default::default(), round: Default::default(), last: Default::default(), old: Default::default(), was: Default::default() }
     }
+    /// The same with other things in it, and as it looked like that
+    pub fn like(&self, look: Look, ops: Rc<Vec<Op>>) -> Node { Node { ops, look, valid: true, last: Default::default(), old: Default::default(), was: Default::default(), ..self.clone() } }
     pub fn w(&self) -> f32 { (self.r - self.l) as f32 }
     pub fn h(&self) -> f32 { (self.b - self.t) as f32 }
     pub fn z(&self) -> f32 { self.elev + self.tz }

@@ -16,7 +16,7 @@ const ALL: IRect = IRect::new(-30000, -30000, 30000, 30000);
 pub const SOME: u8 = 0; pub const PLAIN: u8 = 1; pub const OTHER: u8 = 2; const SORT: u8 = 3;
 
 /// Where a node was on the last picture it was on. `flat`: parts of its own that are of one colour, `rest`: around everything else that it paints itself
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Last { pub round: u32, twice: bool, /* what is in the list `ver`: things that change without being recorded again, and children */ loose: bool, kids: bool, h: u64, v: u64, ver: u32, o: (i32, i32), up: IRect, clip: IRect, all: IRect, own: IRect, rest: IRect, flat: Vec<IRect> }
 /// A list is replaced by another one. If it was on the last picture it has to stay until the next one: only then can both be compared. That
 /// it stays also means that nothing new can have the address of something in it. (`now`: the number of the last picture)
@@ -26,6 +26,15 @@ pub fn replaced(n: &mut Node, with: Rc<Vec<Op>>, now: u32) {
     let shown = n.last.get_mut().as_ref().is_some_and(|l| l.round == now);
     let old = n.old.get_mut();
     if !shown { *old = None; } else if old.is_none() { *old = Some(was); }
+}
+/// A copy of what was to be seen of this on the last picture (`now`: its number). The views of a window that is over have let go of everything already when somebody hears of it.
+pub fn kept(rc: &N, now: u32) -> Option<N> {
+    let n = rc.borrow();
+    if n.last.borrow().as_ref().is_none_or(|l| l.round != now) { return None; }
+    let ops = n.old.borrow().clone().unwrap_or_else(|| n.ops.clone());
+    let ops = if ops.iter().any(|o| matches!(o, Op::Node(_))) { Rc::new(ops.iter().filter_map(|o| if let Op::Node(c) = o { kept(c, now).map(Op::Node) } else { Some(o.clone()) }).collect()) } else { ops };
+    let look = n.was.borrow().as_deref().unwrap_or(&n).clone();
+    Some(Rc::new(RefCell::new(n.like(look, ops))))
 }
 /// How often things in a list have changed that change without being recorded again: pixels of pictures, videos, animations
 pub fn versions(ops: &[Op]) -> u64 {
@@ -176,6 +185,7 @@ impl Walk {
     /// `up`: the clip outside of this node. `fresh`: what is above has become something else, and has said so for `said`. Returns all that can be seen of it.
     pub fn node(&mut self, rc: &N, p: &Place, up: IRect, fresh: Option<IRect>) -> IRect {
         let n = rc.borrow();
+        n.was.take();
         let mut hold = n.last.borrow_mut();
         let l = &mut **hold.get_or_insert_with(Default::default);
         let (was, again) = (l.round == self.round.wrapping_sub(1) && l.round != 0, l.round == self.round);
@@ -333,6 +343,7 @@ impl Walk {
 fn rest(n: &N, round: u32) {
     let n = n.borrow();
     if n.last.borrow().as_ref().is_some_and(|l| l.round == round) { return; }
+    n.was.take();
     let old = n.old.take();
     for o in old.iter().flat_map(|o| o.iter()).chain(n.ops.iter()) { if let Op::Node(c) = o { rest(c, round); } }
 }

@@ -3,13 +3,14 @@
 //! the interpolators both use.
 use super::graphics::*;
 use super::os::Cb;
+use super::view::{Content, Surf, SurfRc};
 use crate::gfx::canvas::*;
 use crate::gfx::geom::*;
 use crate::gfx::paint::*;
 use crate::heap::*;
 use crate::vm::*;
 use std::cell::{Cell, RefCell};
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
 /// Reference counted native object behind a VirtualRefBasePtr.
 struct Vrb { magic: u32, n: u32, o: Box<dyn std::any::Any> }
@@ -60,7 +61,6 @@ impl Ra {
             _ => {}
         }
     }
-    fn finish(&self) { if let Tgt::Reveal(Some(n), ..) = &self.t { n.borrow_mut().reveal = None; } }
 }
 
 // ---- vector drawables ----
@@ -201,46 +201,83 @@ impl VSet {
     }
 }
 
+/// A window is on its way onto the screen, or from there (tinydroid/Trips.java). `way`: how far it is from its place (x, y), how large (across, down) and how much one sees of it, `every` ns from one to the
+/// next, and after the last one it has arrived. `gone`: it is over for whoever had it, and only this is left.
+pub struct Trip { s: Weak<RefCell<Surf>>, gone: Option<SurfRc>, way: Vec<[f32; 5]>, every: u64, at: u64, last: Option<u64> }
+/// Longer than this (ns) it is never on its way from one picture to the next. A phone goes on with it while the app is busy; here one thread does both, and then most of the way would be missing.
+const GAP: u64 = 40_000_000;
+impl Trip {
+    pub fn new(s: &SurfRc, gone: bool, way: Vec<[f32; 5]>, ms: u64) -> Trip { let every = (ms * 1_000_000 / (way.len() as u64).saturating_sub(1).max(1)).max(1); Trip { s: Rc::downgrade(s), gone: gone.then(|| s.clone()), way, every, at: 0, last: None } }
+    /// Where it is on the picture of this moment. None: it has arrived.
+    fn step(&mut self, now: u64) -> Option<[f32; 5]> {
+        self.at += self.last.map_or(0, |l| now.saturating_sub(l).min(GAP));
+        self.last = Some(now);
+        let (i, f) = ((self.at / self.every) as usize, (self.at % self.every) as f32 / self.every as f32);
+        let (a, b) = (self.way.get(i)?, self.way.get(i + 1)?);
+        let mut k: [f32; 5] = std::array::from_fn(|n| a[n] + (b[n] - a[n]) * f);
+        // between two pixels nothing would be as it was on the picture before
+        if (k[2], k[3]) == (1., 1.) { (k[0], k[1]) = (k[0].round(), k[1].round()); }
+        Some(k)
+    }
+}
+
 #[derive(Default)]
-pub struct Anims { ra: Vec<RaRc>, vs: Vec<VsRc> }
+pub struct Anims { ra: Vec<RaRc>, vs: Vec<VsRc>, trips: Vec<Trip> }
 impl Anims {
-    pub fn active(&self) -> bool { !self.ra.is_empty() || !self.vs.is_empty() }
+    pub fn active(&self) -> bool { !self.ra.is_empty() || !self.vs.is_empty() || !self.trips.is_empty() }
     /// Is there something that the next picture has to go on with? A sign that turns for ever and was in no window of the last picture (an app starts it, and then takes
     /// its view away) hears no beat until it is in one, as on a phone. It loses nothing by that: where it is depends on the time.
     pub fn moving(&self) -> bool {
-        let mut m = !self.ra.is_empty();
+        let mut m = !self.ra.is_empty() || self.trips.iter().any(|t| t.last.is_some());
         for v in &self.vs { let v = v.borrow(); let seen = v.tree.as_ref().map_or(true, |t| t.borrow().seen.take()); m |= seen || v.rev || !v.a.iter().any(|a| a.rep < 0); }
         m
+    }
+    /// From its first picture on it is on its way.
+    pub fn send(&mut self, t: Trip) { self.trips.retain(|o| !o.s.ptr_eq(&t.s)); self.trips.push(t); }
+    /// Everything that was on its way stands where it belongs, and copies of closed windows are gone.
+    pub fn still(&mut self) { for t in self.trips.drain(..) { if let Some(s) = t.s.upgrade() { s.borrow_mut().way = None; } } }
+    fn travel(&mut self, now: u64) {
+        self.trips.retain_mut(|t| {
+            let Some(s) = t.s.upgrade() else { return false };
+            let mut s = s.borrow_mut();
+            // (one whose app has stopped waits until there is something in it again)
+            if matches!(s.c, Content::None) { t.last = None; return !s.dead; }
+            s.way = if s.dead { None } else { t.step(now) };
+            s.way.is_some()
+        });
+    }
+    /// Everything goes on to `now`. Returned: who has to hear that it has ended
+    fn step(&mut self, now: u64) -> Vec<Cb> {
+        self.travel(now);
+        let mut calls = vec![];
+        self.ra.retain(|a| {
+            let mut b = a.borrow_mut();
+            if b.start.is_none() { b.start = Some(now); if b.from.is_none() { b.from = Some(b.get()); } }
+            let el = now.saturating_sub(b.start.unwrap());
+            let fin = b.jump || el >= b.delay + b.dur;
+            // (a circular reveal stays clipped until Java's listener clears it, as on Android)
+            if fin { let v = b.to; b.set(v); b.done = true; b.running = false; if b.lis != 0 { calls.push(Cb::Call(b.lis, "Landroid/graphics/animation/RenderNodeAnimator;", "callOnFinished(Landroid/graphics/animation/RenderNodeAnimator;)V", vec![])); b.lis = 0; } }
+            else if el >= b.delay { let f = b.it.at((el - b.delay) as f32 / b.dur.max(1) as f32); let s = b.from.unwrap(); b.set(s + (b.to - s) * f); }
+            !fin
+        });
+        self.vs.retain(|a| {
+            let mut b = a.borrow_mut();
+            if !b.running { return false; }
+            if b.start.is_none() { b.start = Some(now); }
+            let el = if b.jump { b.total + 1 } else { now - b.start.unwrap().min(now) };
+            let fin = b.step(el);
+            if fin { b.running = false; if b.lis != 0 { calls.push(Cb::Call(b.lis, "Landroid/graphics/drawable/AnimatedVectorDrawable$VectorDrawableAnimatorRT;", "callOnFinished(Landroid/graphics/drawable/AnimatedVectorDrawable$VectorDrawableAnimatorRT;I)V", vec![b.id as u32])); b.lis = 0; } }
+            !fin
+        });
+        calls
     }
 }
 
 /// Advance everything to `now`. Returns true if something moved.
 pub fn tick(vm: &mut Vm, now: u64) -> bool {
     if !vm.ext.fw.anims.active() { return false; }
+    let calls = vm.ext.fw.anims.step(now);
     let main = vm.ext.fw.main_looper;
-    let mut calls = vec![];
-    let ra = std::mem::take(&mut vm.ext.fw.anims.ra);
-    let mut keep = vec![];
-    for a in ra {
-        let mut b = a.borrow_mut();
-        if b.start.is_none() { b.start = Some(now); if b.from.is_none() { b.from = Some(b.get()); } }
-        let el = now.saturating_sub(b.start.unwrap());
-        let fin = b.jump || el >= b.delay + b.dur;
-        if fin { let v = b.to; b.set(v); b.finish(); b.done = true; b.running = false; if b.lis != 0 { calls.push(Cb::Call(b.lis, "Landroid/graphics/animation/RenderNodeAnimator;", "callOnFinished(Landroid/graphics/animation/RenderNodeAnimator;)V", vec![])); b.lis = 0; } }
-        else { if el >= b.delay { let f = b.it.at((el - b.delay) as f32 / b.dur.max(1) as f32); let s = b.from.unwrap(); b.set(s + (b.to - s) * f); } drop(b); keep.push(a); }
-    }
-    vm.ext.fw.anims.ra.extend(keep);
-    let vs = std::mem::take(&mut vm.ext.fw.anims.vs);
-    let mut keep = vec![];
-    for a in vs {
-        let mut b = a.borrow_mut();
-        if !b.running { continue; }
-        if b.start.is_none() { b.start = Some(now); }
-        let el = if b.jump { b.total + 1 } else { now - b.start.unwrap().min(now) };
-        if b.step(el) { b.running = false; if b.lis != 0 { calls.push(Cb::Call(b.lis, "Landroid/graphics/drawable/AnimatedVectorDrawable$VectorDrawableAnimatorRT;", "callOnFinished(Landroid/graphics/drawable/AnimatedVectorDrawable$VectorDrawableAnimatorRT;I)V", vec![b.id as u32])); b.lis = 0; } }
-        else { drop(b); keep.push(a); }
-    }
-    vm.ext.fw.anims.vs.extend(keep);
     if !calls.is_empty() { vm.ext.fw.loopers[main as usize].cbs.extend(calls); super::os::wake_looper(vm, main); }
     true
 }
@@ -407,4 +444,83 @@ pub fn register(n: &mut Nats) {
         // NORMAL = 0, FREEZE_START = 1, FREEZE_END = 2
         Ok(r)
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    const MS: u64 = 1_000_000;
+    /// How far it is on its way counts from its first picture, and by pictures: while the app is busy there are none, and a window that comes meanwhile is not there all of a sudden.
+    #[test]
+    fn a_window_on_its_way() {
+        let trip = || Trip { s: Weak::new(), gone: None, way: (0..=30).map(|k| [0., 300. - 10. * k as f32, 1., 1., k as f32 / 30.]).collect(), every: 10 * MS, at: 0, last: None };
+        let mut t = trip();
+        assert_eq!(t.step(5000 * MS), Some([0., 300., 1., 1., 0.]));
+        // between two pixels there would be something else in every place
+        let k = t.step(5016 * MS + 300_000).unwrap();
+        assert_eq!((k[1], (k[4] * 1000.).round()), (284., 54.));
+        // it has made a page for half a second
+        let k = t.step(5516 * MS).unwrap();
+        assert!(k[1] >= 240., "{k:?}");
+        let mut n = 0;
+        while t.step(5516 * MS + (n + 1) * 16 * MS).is_some() { n += 1; }
+        assert!((14..=17).contains(&n), "{n} more pictures");
+        // at 60 pictures a second as long as it says, and with fewer no less
+        for (every, want) in [(16_666_667, 18), (33_333_333, 9)] {
+            let (mut t, mut n) = (trip(), 0);
+            while t.step(9000 * MS + n * every).is_some() { n += 1; }
+            assert!(n.abs_diff(want) <= 1, "{n} pictures, not {want}");
+        }
+    }
+    /// Its app stops while it is still coming, and it has nothing on it any more: nobody has to look at it before that is there again, and then it goes on from where it was.
+    #[test]
+    fn a_window_that_is_empty_for_a_while() {
+        let s: SurfRc = Default::default();
+        s.borrow_mut().c = Content::Color([0.; 3]);
+        let mut a = Anims::default();
+        a.send(Trip::new(&s, false, vec![[0., 0., 1., 1., 0.], [0., 0., 1., 1., 1.]], 200));
+        assert!(!a.moving());
+        for k in 0..4 { a.travel(k * 20 * MS); assert!(a.moving()); }
+        let there = s.borrow().way.unwrap()[4];
+        s.borrow_mut().c = Content::None;
+        a.travel(80 * MS);
+        assert!(!a.moving() && a.active());
+        s.borrow_mut().c = Content::Color([0.; 3]);
+        a.travel(90_000 * MS);
+        assert_eq!(s.borrow().way.unwrap()[4], there);
+        a.travel(90_020 * MS);
+        assert!(a.moving() && s.borrow().way.unwrap()[4] > there);
+        s.borrow_mut().dead = true;
+        a.travel(90_040 * MS);
+        assert!(!a.active());
+    }
+    /// A circular reveal ends at its final radius and keeps the clip until Java hears of the end and clears it.
+    #[test]
+    fn a_reveal_keeps_its_clip_until_java_hears() {
+        let n = Rc::new(RefCell::new(Node::new("v")));
+        let r = Rc::new(RefCell::new(Ra { t: Tgt::Reveal(Some(n.clone()), 50., 60.), from: Some(100.), to: 0., dur: 100 * MS, delay: 0, it: Interp::Linear, start: None, lis: 7, done: false, running: true, jump: false }));
+        let mut a = Anims::default();
+        a.ra.push(r);
+        assert!(a.step(0).is_empty());
+        assert_eq!(n.borrow().reveal, Some((50., 60., 100.)));
+        assert_eq!(a.step(100 * MS).len(), 1);
+        assert_eq!(n.borrow().reveal, Some((50., 60., 0.)));
+    }
+    /// Turning the screen ends all window trips at once, resets living ones and drops copies of closed ones.
+    #[test]
+    fn turning_drops_trips() {
+        let live: SurfRc = Default::default();
+        live.borrow_mut().c = Content::Color([0.; 3]);
+        let gone: SurfRc = Default::default();
+        gone.borrow_mut().c = Content::Color([0.; 3]);
+        let w = Rc::downgrade(&gone);
+        let mut a = Anims::default();
+        a.send(Trip::new(&live, false, vec![[0., 0., 1., 1., 0.], [0., 0., 1., 1., 1.]], 200));
+        a.send(Trip::new(&gone, true, vec![[0., 0., 1., 1., 1.], [0., 0., 1., 1., 0.]], 200));
+        drop(gone);
+        a.travel(0);
+        assert!(live.borrow().way.is_some() && w.strong_count() == 1);
+        a.still();
+        assert!(live.borrow().way.is_none() && w.strong_count() == 0 && !a.active());
+    }
 }

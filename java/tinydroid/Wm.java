@@ -35,7 +35,7 @@ public abstract class Wm extends IWindowManager.Stub {
         }
     }
     final ArrayList<Win> wins = new ArrayList<>();
-    int orders;
+    int orders, ranks;
     Win focus, touch;
     Session session;
     final SurfaceSession ss = new SurfaceSession();
@@ -104,17 +104,24 @@ public abstract class Wm extends IWindowManager.Stub {
             t.apply();
         }
     }
-    private SurfaceControl dimmer; private boolean dimmed;
+    private SurfaceControl dimmer; private Win dimmed;
+    /** Does this window belong to an activity that is still visible (or to none)? */
+    private static boolean live(Win w) {
+        while (w.parent != null) w = w.parent;
+        return w.a.token == null || w.a.type >= 2000 || Atm.get().visible(w.a.token);
+    }
+    void redim() { try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { dim(t); t.apply(); } }
     /** What lies behind the topmost window that wants it gets darker. */
     private void dim(SurfaceControl.Transaction t) {
         Win w = null;
-        for (Win x : wins) if (x.shown() && (x.a.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0 && (w == null || x.z() > w.z())) w = x;
+        for (Win x : wins) if (x.shown() && x.drawn && live(x) && (x.a.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0 && (w == null || x.z() > w.z())) w = x;
         if (w != null) {
             if (dimmer == null) dimmer = new SurfaceControl.Builder(ss).setName("dim").setColorLayer().build();
             Rect d = screen();
             t.setLayer(dimmer, w.z() - 1).setPosition(dimmer, 0, 0).setBufferSize(dimmer, d.width(), d.height()).setAlpha(dimmer, w.a.dimAmount).setColor(dimmer, new float[] { 0, 0, 0 }).show(dimmer);
-        } else if (dimmed) t.hide(dimmer);
-        dimmed = w != null;
+            if (dimmed == null) Trips.dim(dimmer, w, true);
+        } else if (dimmed != null) { if (live(dimmed)) Trips.dim(dimmer, dimmed, false); t.hide(dimmer); }
+        dimmed = w;
     }
     Win of(IWindow c) { return of(c.asBinder()); }
     Win of(IBinder t) { for (Win w : wins) if (w.client.asBinder() == t) return w; for (Win w : Boards.wins) if (w.client.asBinder() == t) return w; return null; }
@@ -141,7 +148,12 @@ public abstract class Wm extends IWindowManager.Stub {
         for (Win w : wins) if (w.parent == null) l.add(w);
         l.sort(Wm::compare);
         boolean moved = false;
-        for (int i = 0; i < l.size(); i++) { Win w = l.get(i); if (w.rank != i + 1) { w.rank = i + 1; moved |= w.sc != null; } }
+        // ranks only rise, so copies of closed windows never jump ahead of those that stay or come after
+        int at = 0;
+        for (Win w : l) {
+            if (w.rank <= at) { w.rank = ++ranks; moved |= w.sc != null; }
+            at = w.rank;
+        }
         if (!moved) return;
         try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
             for (Win w : wins) if (w.sc != null) t.setLayer(w.sc, w.z());
@@ -285,7 +297,7 @@ public abstract class Wm extends IWindowManager.Stub {
         try { w.client.resized(w.frame, new Rect(0, barHidden ? 0 : b, 0, 0), new Rect(), new Rect(0, b, 0, 0), draws, new MergedConfiguration(c, c), w.frame, true, false, w.on == null ? 0 : w.on.id, new DisplayCutout.ParcelableWrapper()); } catch (RemoteException e) { }
     }
     /** It keeps its place, but nothing to draw on. */
-    static void bare(Win w) { if (w.sc != null) try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.hide(w.sc); t.remove(w.sc); t.apply(); } w.sc = null; }
+    static void bare(Win w) { if (w.sc != null) try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.hide(w.sc); t.remove(w.sc); t.apply(); } w.sc = null; w.drawn = false; }
     private final ArrayList<IRotationWatcher> watchers = new ArrayList<>();
     public int watchRotation(IRotationWatcher w, int d) { watchers.add(w); return getDefaultDisplayRotation(); }
     public void removeRotationWatcher(IRotationWatcher w) { for (int i = watchers.size() - 1; i >= 0; i--) if (watchers.get(i).asBinder() == w.asBinder()) watchers.remove(i); }
@@ -656,7 +668,7 @@ public abstract class Wm extends IWindowManager.Stub {
             for (Win k : new ArrayList<>(l)) if (k.parent == w) remove(k.client);
             l.remove(w);
             if (w.splash != null) w.splash.end();
-            try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { if (w.sc != null) t.remove(w.sc); wm.dim(t); t.apply(); }
+            try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { if (w.sc != null) { if (live(w)) Trips.window(w, false); t.remove(w.sc); } wm.dim(t); t.apply(); }
             w.sc = null;
             if (wm.touch == w) wm.touch = null;
             if (wm.moved != null && wm.moved.w == w) { wm.moves = 0; wm.told = false; }
@@ -684,6 +696,7 @@ public abstract class Wm extends IWindowManager.Stub {
             if (vis == View.VISIBLE) {
                 if (w.sc == null) {
                     w.sc = new SurfaceControl.Builder(wm.ss).setName(String.valueOf(w.a.getTitle())).setBufferSize(Math.max(1, w.frame.width()), Math.max(1, w.frame.height())).setParent(w.on == null ? null : w.on.sc).build();
+                    Trips.window(w, true);
                     res |= WindowManagerGlobal.RELAYOUT_RES_FIRST_TIME | WindowManagerGlobal.RELAYOUT_RES_SURFACE_CHANGED;
                 // without this word the window keeps the edges that it had for what lies in it
                 } else if (w.told.x != w.frame.width() || w.told.y != w.frame.height()) res |= WindowManagerGlobal.RELAYOUT_RES_SURFACE_RESIZED;
@@ -691,7 +704,7 @@ public abstract class Wm extends IWindowManager.Stub {
                 out.copyFrom(w.sc, "relayout");
             } else {
                 if (w.splash != null) w.splash.end();
-                if (w.sc != null) { bare(w); res |= WindowManagerGlobal.RELAYOUT_RES_SURFACE_CHANGED; }
+                if (w.sc != null) { if (live(w)) Trips.window(w, false); bare(w); res |= WindowManagerGlobal.RELAYOUT_RES_SURFACE_CHANGED; }
                 out.release();
             }
             wm.place(w);
@@ -709,7 +722,7 @@ public abstract class Wm extends IWindowManager.Stub {
             if (w == wm.focus) wm.appearance(w);
             return res;
         }
-        public void finishDrawing(IWindow c, SurfaceControl.Transaction t) { Win w = wm.of(c); if (w == null || w.on != null) return; if (Atm.get().front(owner(w))) Sys.host("seen"); Atm.get().drawn(owner(w)); if (!w.drawn) { w.drawn = true; if (w.splash != null) w.splash.end(); Sys.host("drawn " + w.a.getTitle()); } }
+        public void finishDrawing(IWindow c, SurfaceControl.Transaction t) { Win w = wm.of(c); if (w == null || w.on != null) return; if (Atm.get().front(owner(w))) Sys.host("seen"); Atm.get().drawn(owner(w)); if (!w.drawn) { w.drawn = true; if ((w.a.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0) wm.place(w); if (w.splash != null) w.splash.end(); Sys.host("drawn " + w.a.getTitle()); } }
         public void insetsModified(IWindow c, InsetsState s) { Win w = wm.of(c); if (w == null) return; w.wants = new InsetsState(s, true); if (w == wm.holder) wm.hideBar(!s.getSourceOrDefaultVisibility(InsetsState.ITYPE_STATUS_BAR)); }
         public void getDisplayFrame(IWindow c, Rect r) { r.set(wm.screen(wm.of(c))); }
         public boolean getInTouchMode() { return wm.fingers; }

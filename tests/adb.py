@@ -842,6 +842,25 @@ class Film:
                 for x in range(4, w - 4, 17): r, g, b = (sum(c) / len(c) for c in zip(*(dot(i, j) for i in part(x) for j in part(y)))); v.append(abs(16 + (.2126 * r + .7152 * g + .0722 * b) * 219 / 255 - at(x, y + off)))
             self.why = f'on the average {sum(v) / len(v):.2f} away, {sum(e > 24 for e in v)} of {len(v)} points are something else'; return sum(v) / len(v) < 2.5 and sum(e > 24 for e in v) * 50 < len(v)
         self.d.ok(what, self.d.until(look, 8), (self.why, self.kinds()[-9:], self.over))
+def windows(d):
+    """A window over the app comes and goes as its style says, and what lies behind it gets darker with it. How long that takes somebody has set: here ten times as long, and then no time at all"""
+    def look():
+        """Where the red one begins, and how bright it is above it"""
+        w, h, at = d.picture(); return next((y for y in range(300, h, 4) if at(360, y)[0] > 2 * at(360, y)[1]), h), at(360, 300)[0]
+    def seen(do, s):
+        """All that is to be seen from then on, one after the other"""
+        l, end = [look()], time.time() + s; do()
+        while time.time() < end: l.append(look())
+        return [a for a, b in zip(l, [None, *l]) if a != b]
+    comes, goes = lambda: d.sh(f'am start -n {DEV}/id.tinydroid.dev.Main --es do over'), lambda: d.sh('input keyevent BACK')
+    d.open(DEV, '--es do still'); d.hears('a white page', '^still$'); d.until(lambda: look() == (1280, 255))
+    for times in 10, 0:
+        d.sh(f'settings put global window_animation_scale {times}')
+        for what, do, end in ('comes', comes, (680, 128)), ('goes', goes, (1280, 255)):
+            l = seen(do, 4.5 if times else 1.5); d.ok(f'{times}: it {what}', abs(l[-1][0] - end[0]) < 5 and abs(l[-1][1] - end[1]) < 3, l)
+            for k, name in enumerate(('where it is', 'how bright it is behind it')):
+                v = [x[k] for x, y in zip(l, [(None, None), *l]) if x[k] != y[k]]; d.ok(f'{times}: it {what}, {name}', v in (sorted(v), sorted(v)[::-1]) and (len(v) > 7 if times else len(v) == 2), v)
+    d.sh('settings delete global window_animation_scale')
 def film(d):
     """Somebody films the screen and holds a finger on the picture"""
     d.open(DEV); d.sh('logcat -c'); wait = lambda f, t=5: d.until(f, t)
@@ -963,7 +982,7 @@ def decoder():
     """core/examples/avc.rs, which makes pictures of a stream"""
     if not getattr(decoder, 'at', None): subprocess.run(['cargo', 'build', '--profile', 'quick', '-q', '-p', 'tinydroid-core', '--example', 'avc'], cwd=HERE, check=True, capture_output=True); decoder.at = f'{HERE}/target/quick/examples/avc'
     return decoder.at
-PARTS = (quiet, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, home, bar, film, record, network, wifi, streams, tools)
+PARTS = (quiet, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, home, bar, windows, film, record, network, wifi, streams, tools)
 def helper():
     """tests/beside, as people get it"""
     o, src = f'{HERE}/target/beside.apk', f'{HERE}/tests/beside'

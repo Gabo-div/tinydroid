@@ -23,7 +23,7 @@ use std::rc::{Rc, Weak};
 #[derive(Default)]
 pub enum Content { #[default] None, Root(Rc<RefCell<Node>>), Buf(Rc<Bmp>), Color([f32; 3]) }
 #[derive(Default)]
-pub struct Surf { pub name: String, pub id: u64, pub x: f32, pub y: f32, pub w: i32, pub h: i32, pub z: i32, pub alpha: f32, pub sx: f32, pub sy: f32, pub flags: u32, pub parent: Option<Weak<RefCell<Surf>>>, pub rel: Option<(Weak<RefCell<Surf>>, i32)>, pub crop: Option<IRect>, pub c: Content, pub dead: bool, pub dirty: bool, locked: Option<Rc<Bmp>>, /* when it was locked, or its last picture came */ at: u64, /* canvases that are out: each of them gives the Surface's own handle back once more */ held: Vec<i64>, pub frames: u64, pub st: u32, /* the time that belongs to the picture */ pub stamp: i64, /* an ImageReader empties it */ pub line: Option<Box<super::hard::Line>> }
+pub struct Surf { pub name: String, pub id: u64, pub x: f32, pub y: f32, pub w: i32, pub h: i32, pub z: i32, pub alpha: f32, pub sx: f32, pub sy: f32, pub flags: u32, pub parent: Option<Weak<RefCell<Surf>>>, pub rel: Option<(Weak<RefCell<Surf>>, i32)>, pub crop: Option<IRect>, pub c: Content, pub dead: bool, pub dirty: bool, locked: Option<Rc<Bmp>>, /* when it was locked, or its last picture came */ at: u64, /* canvases that are out: each of them gives the Surface's own handle back once more */ held: Vec<i64>, pub frames: u64, pub st: u32, /* the time that belongs to the picture */ pub stamp: i64, /* an ImageReader empties it */ pub line: Option<Box<super::hard::Line>>, /* on its way onto the screen, or from there (anim::Trip) */ pub way: Option<[f32; 5]>, /* what was drawn into it, after its renderer has gone */ past: Weak<RefCell<Node>>, /* a copy kept only for an exit animation, not a window */ pub ghost: bool }
 impl Surf {
     pub fn opaque(&self) -> bool { self.flags & OPAQUE != 0 }
     /// One that is not on the screen by itself
@@ -76,6 +76,7 @@ pub fn turn(vm: &mut Vm, r: i32) {
     if s.seq != 0 { s.wait = until; }
     // a picture that nobody has fetched yet has the old shape
     if let Grab::Done(_) = s.grab { s.grab = Grab::Wanted; }
+    vm.ext.fw.anims.still();
     vm.ext.fw.stack.clear();
     vm.host.turned(w, h);
     rt_schedule(vm);
@@ -230,7 +231,8 @@ fn flatten(vm: &Vm, board: Option<&SurfRc>, full: &IRect) -> Vec<Vis> {
         for c in chain.iter().rev() {
             let c = c.borrow();
             if c.flags & HIDDEN != 0 || c.dead { return; }
-            x += c.x * sx; y += c.y * sy; sx *= c.sx; sy *= c.sy; a *= c.alpha;
+            let w = c.way.unwrap_or([0., 0., 1., 1., 1.]);
+            x += (c.x + w[0]) * sx; y += (c.y + w[1]) * sy; sx *= c.sx * w[2]; sy *= c.sy * w[3]; a *= c.alpha * w[4];
             if let Some(k) = &c.crop { clip = clip.sect(&IRect::of(&Rect::new(x + k.l as f32 * sx, y + k.t as f32 * sy, x + k.r as f32 * sx, y + k.b as f32 * sy))); }
         }
         let mut kids: Vec<(i32, SurfRc)> = live.iter().filter(|c| !Rc::ptr_eq(c, s) && stack(c).map_or(false, |p| Rc::ptr_eq(&p, s))).map(|c| { let b = c.borrow(); (b.rel.as_ref().map_or(b.z, |r| r.1), c.clone()) }).collect();
@@ -278,7 +280,7 @@ fn boards(vm: &mut Vm) {
 }
 /// A window as it was on the last picture: where, how it is put there, and everything that it painted, which may be more than its size
 #[derive(Clone, Copy)]
-pub struct Shown { id: u64, r: IRect, x: f32, y: f32, how: (f32, f32, f32, bool, u8), all: IRect }
+pub struct Shown { pub id: u64, r: IRect, x: f32, y: f32, how: (f32, f32, f32, bool, u8), all: IRect, pub ghost: bool }
 impl Vis {
     /// Is this a window, or a part of one, that must not be in a picture of the screen?
     fn secret(&self) -> bool { let mut s = Some(self.s.clone()); while let Some(w) = s { let b = w.borrow(); if b.flags & SECRET != 0 { return true; } let p = b.parent.as_ref().and_then(|p| p.upgrade()); drop(b); s = p; } false }
@@ -287,7 +289,7 @@ impl Vis {
         let s = if self.secret() { let b = self.s.borrow(); Rc::new(RefCell::new(Surf { name: b.name.clone(), id: b.id, w: b.w, h: b.h, c: Content::Color([0.; 3]), alpha: 1., sx: 1., sy: 1., ..Default::default() })) } else { self.s.clone() };
         Vis { s, r: self.r, x: self.x, y: self.y, sx: self.sx, sy: self.sy, a: self.a, clip: self.clip, page: Default::default() }
     }
-    fn shown(&self) -> Shown { let b = self.s.borrow(); Shown { id: b.id, r: self.r, x: self.x, y: self.y, how: (self.sx, self.sy, self.a, b.opaque(), match &b.c { Content::None => 0, Content::Root(_) => 1, Content::Buf(_) => 2, Content::Color(_) => 3 }), all: IRect::default() } }
+    fn shown(&self) -> Shown { let b = self.s.borrow(); Shown { id: b.id, r: self.r, x: self.x, y: self.y, how: (self.sx, self.sy, self.a, b.opaque(), match &b.c { Content::None => 0, Content::Root(_) => 1, Content::Buf(_) => 2, Content::Color(_) => 3 }), all: IRect::default(), ghost: b.ghost } }
     /// Everything that is in it
     fn draw(&self, r: &mut Ren) {
         let b = self.s.borrow();
@@ -385,7 +387,7 @@ pub fn compose(vm: &mut Vm) -> bool {
         vm.ext.fw.screen.grab = Grab::Done(p);
     }
     // no window: an app is about to come or to go. What was there before looks better than nothing, but not for ever
-    if vis.is_empty() {
+    if vis.iter().all(|v| v.s.borrow().ghost) {
         let now = vm.host.now();
         let s = &mut vm.ext.fw.screen;
         if s.empty == 0 { s.empty = now + 4_000_000_000; }
@@ -777,7 +779,7 @@ struct Proxy { root: Rc<RefCell<Node>>, surf: Option<SurfRc>, stopped: bool, opa
 /// Somebody who wants to know how long each frame took (FrameMetrics): the WeakReference to him, what he has not fetched yet, and how much of that was thrown away
 struct Observer { weak: u32, q: VecDeque<Vec<u64>>, lost: u64 }
 fn px(h: i64) -> &'static mut Proxy { unsafe { &mut *(h as usize as *mut Proxy) } }
-fn unref_root(p: &Proxy) { if let Some(s) = &p.surf { let mut b = s.borrow_mut(); if let Content::Root(n) = &b.c { if Rc::ptr_eq(n, &p.root) { b.c = Content::None; } } } }
+fn unref_root(p: &Proxy) { if let Some(s) = &p.surf { let mut b = s.borrow_mut(); if let Content::Root(n) = &b.c { if Rc::ptr_eq(n, &p.root) { b.past = Rc::downgrade(n); b.c = Content::None; } } } }
 
 fn native_of(vm: &Vm, o: Ref, f: &str) -> i64 { if o == 0 { 0 } else { vm.get_field(o, f) as i64 } }
 /// Push a finished buffer into a surface; for a SurfaceTexture tell its listener.
@@ -924,6 +926,30 @@ pub fn register(n: &mut Nats) {
     n.n("nativeReparentChildren", |_, _| Ok(0));
     n.n("nativeMirrorSurface", |_, _| Ok(0));
     n.n("nativeGetPhysicalDisplayIds", |vm, _| Ok(vm.arr_longs(&[0]) as u64));
+
+    n.class("Ltinydroid/Trips;");
+    fn way(vm: &Vm, r: Ref) -> Vec<[f32; 5]> { (0..vm.heap.len(r) / 5).map(|i| std::array::from_fn(|k| f32::from_bits(vm.heap.r32(r, 8 + (i * 5 + k as u32) * 4)))).collect() }
+    n.n("come", |vm, a| { let h = native_of(vm, a.r(0), "mNativeObject"); if h != 0 { let t = super::anim::Trip::new(sf(h), false, way(vm, a.r(1)), a.i(2) as u64); vm.ext.fw.anims.send(t); } Ok(0) });
+    n.n("go", |vm, a| {
+        let h = native_of(vm, a.r(0), "mNativeObject");
+        if h == 0 || vm.ext.fw.screen.wait != 0 { return Ok(0); }
+        let (b, now) = (sf(h).borrow(), vm.ext.fw.screen.round);
+        let seen = || vm.ext.fw.stack.iter().any(|s| s.id == b.id);
+        let c = match &b.c {
+            Content::Root(n) => kept(n, now).map(Content::Root),
+            Content::None => b.past.upgrade().and_then(|n| kept(&n, now)).map(Content::Root),
+            Content::Buf(q) => seen().then(|| Content::Buf(q.clone())),
+            Content::Color(c) => seen().then_some(Content::Color(*c)),
+        };
+        let Some(c) = c else { return Ok(0) };
+        let s = Surf { x: b.x, y: b.y, z: b.z, alpha: b.alpha, sx: b.sx, sy: b.sy, flags: b.flags & !HIDDEN, parent: b.parent.clone(), rel: b.rel.clone(), crop: b.crop, c, dirty: true, ghost: true, ..Surf::aside(vm, &b.name, b.w, b.h) };
+        let s = Rc::new(RefCell::new(s));
+        vm.ext.fw.surfs.push(Rc::downgrade(&s));
+        let t = super::anim::Trip::new(&s, true, way(vm, a.r(1)), a.i(2) as u64);
+        vm.ext.fw.anims.send(t);
+        rt_schedule(vm);
+        Ok(0)
+    });
 
     n.class("Ltinydroid/Boards;");
     n.n("into", |vm, a| {

@@ -74,6 +74,7 @@ The details are in [an architecture document](docs/architecture.md).
 - tools such as the device panel of T3 Code [show the screen and use the apps](docs/usage.md#developing-with-adb);
 - [Maestro](https://maestro.dev) runs its flows, also from one app to another;
 - the Wi-Fi of the device can be turned off and on;
+- dialogs and menus fade or slide in and out, as on a phone;
 - on Linux the whole device goes [back to an earlier state](docs/usage.md#snapshots), or takes on that of another one;
 - on Linux a device that stands still [starts again by itself](docs/usage.md#when-something-goes-wrong).
 

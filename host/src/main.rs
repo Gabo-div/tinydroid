@@ -485,7 +485,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
     if let Ok(s) = disk::text(&set) {
         let l: Vec<&str> = s.split_terminator('\0').filter(|l| o.age != 0. || l.starts_with("persist.")).collect();
         if o.age == 0. { let _ = std::fs::write(&set, l.iter().map(|l| format!("{l}\0")).collect::<String>()); }
-        for (k, v) in l.iter().filter_map(|l| l.split_once('=')) { o.cfg.props.push((k.into(), v.into())); }
+        for (k, v) in l.iter().filter_map(|l| l.split_once('=')) { if ["debug.", "log.", "persist.log.", "persist.debug."].iter().any(|p| k.starts_with(p)) { o.cfg.props.push((k.into(), v.into())); } }
     }
     web::home(&o.data, o.cfg.locale.split(',').next().unwrap_or(""), if o.cfg.net { o.proxy.as_deref() } else { Some("") });
     let t0 = std::time::Instant::now() - std::time::Duration::from_secs_f64(o.age);

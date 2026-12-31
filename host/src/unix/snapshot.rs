@@ -7,6 +7,8 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 use std::sync::Mutex;
+/// The one wish that `ask` has just let through for adb, so an app cannot slip its own through `Sys.host`
+static ALLOWED: Mutex<Option<String>> = Mutex::new(None);
 
 /// For the next process: "save <name>" or "load <name>"
 const WISH: &str = "TINYDROID_SNAPSHOT";
@@ -45,22 +47,29 @@ pub fn ask(data: &str, a: &[&str]) -> Result<Option<String>, String> {
             clear(&old)?;
             Ok(Some(String::new()))
         }
-        ["save" | "load", _] => match mounted(&fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(), &fs::canonicalize(d).unwrap_or(d.into())) {
+        ["save" | "load", n] => match mounted(&fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(), &fs::canonicalize(d).unwrap_or(d.into())) {
             Some(p) => Err(format!("{p} is mounted there from somewhere else, and cannot be a part of a state")),
-            None => Ok(None),
+            None => { *ALLOWED.lock().unwrap() = Some(format!("{} {n}", a[0])); Ok(None) }
         },
         _ => Err("usage: snapshot save NAME, load NAME, delete NAME or list".into()),
     }
 }
-/// Something that the device wants (`Sys.host` in Java): is it for the next process?
-pub fn later(s: &str) -> bool { s.strip_prefix("snapshot ").map(|w| std::env::set_var(WISH, w)).is_some() }
+/// Something that the device wants (`Sys.host` in Java): is it for the next process? Only the wish that `ask` just let through for adb counts, once.
+pub fn later(s: &str) -> bool {
+    let Some(w) = s.strip_prefix("snapshot ") else { return false };
+    let mut a = ALLOWED.lock().unwrap();
+    if a.as_deref() != Some(w) { return false; }
+    *a = None;
+    std::env::set_var(WISH, w);
+    true
+}
 /// This process has just begun. True: the device has another state now, as if it had been switched on with that.
 pub fn turn(data: &str) -> bool {
     let d = Path::new(data);
     let wish = std::env::var(WISH).unwrap_or_default();
     std::env::remove_var(WISH);
     if let Err(e) = settle(d) { eprintln!("snapshot: {e}"); }
-    let Some((what, name)) = wish.split_once(' ') else { return false };
+    let Some((what, name)) = wish.split_once(' ').filter(|(w, n)| matches!(*w, "save" | "load") && good(n)) else { return false };
     // programs of the app before this end now, and may still write
     for _ in 0..100 { if unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } < 0 { break; } std::thread::sleep(std::time::Duration::from_millis(20)); }
     let r = if what == "save" { save(d, name) } else { load(d, name) };
@@ -279,6 +288,15 @@ mod tests {
         for w in ["", "save", "load", "delete", "save a b", "list a", "other"] { assert!(d.ask(w).unwrap_err().starts_with("usage: snapshot "), "{w}"); }
         assert!(d.ask("done").unwrap_err().starts_with("nothing was done"));
         assert_eq!(d.names("snapshots"), "a.1_2-x");
+        // an app cannot send its own snapshot wish through Sys.host
+        assert!(!later("snapshot save ../../evil"));
+        assert!(!later("snapshot save a\0b"));
+        assert_eq!(d.ask("save c"), Ok(None));
+        assert!(!later("snapshot save d"));
+        assert_eq!(d.ask("save c"), Ok(None));
+        assert!(later("snapshot save c"));
+        assert!(!later("snapshot save c"));
+        std::env::remove_var(WISH);
     }
     #[test]
     fn what_is_mounted() {

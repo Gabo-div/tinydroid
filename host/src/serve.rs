@@ -90,7 +90,8 @@ impl Client {
             self.out.extend(format!("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {k}\r\n\r\n").bytes());
             self.up = true;
         } else {
-            let (st, b) = if local && q.starts_with("GET / ") { ("200 OK", lang::page(include_str!("serve.html")).replace("<title>Tinydroid<", &format!("<title>{name}<")).replace("/* gamepad */", include_str!("../../web/www/gamepad.js"))) } else { ("404 Not Found", String::new()) };
+            let title = name.replace('&', "&amp;").replace('<', "&lt;");
+            let (st, b) = if local && q.starts_with("GET / ") { ("200 OK", lang::page(include_str!("serve.html")).replace("<title>Tinydroid<", &format!("<title>{title}<")).replace("/* gamepad */", include_str!("../../web/www/gamepad.js"))) } else { ("404 Not Found", String::new()) };
             self.out.extend(format!("HTTP/1.1 {st}\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\n\r\n{b}", b.len()).bytes());
         }
         true
@@ -298,6 +299,14 @@ mod tests {
         assert_eq!(c.next(), Some((8, vec![])));
         c.inp = vec![0x81, 10, b'a', b'b', b'c', b'd'];
         assert_eq!(c.next(), Some((8, vec![])));
+    }
+    #[test]
+    fn title_is_escaped() {
+        let mut c = client();
+        c.inp = b"GET / HTTP/1.1\r\nHost: localhost:8080\r\n\r\n".to_vec();
+        assert!(c.hello("</title><script>x&1</script>"));
+        let out = String::from_utf8_lossy(&c.out);
+        assert!(out.contains("<title>&lt;/title>&lt;script>x&amp;1&lt;/script></title>"));
     }
     #[test]
     fn too_long() {

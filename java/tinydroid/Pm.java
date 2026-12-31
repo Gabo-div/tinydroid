@@ -148,7 +148,8 @@ public abstract class Pm extends IPackageManager.Stub {
     /** All others that it sees */
     private List<Apps.App> seen() { List<Apps.App> l = new ArrayList<>(); if (app != null && (all() || !queries().nobody())) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName) && sees(a)) l.add(a); return l; }
     /** Something happened to this app. */
-    void changed(String n) { Realm.stop(n, null); if (app == null || !n.equals(app.packageName)) pkgs.remove(n); }
+    private volatile int rev;
+    void changed(String n) { Realm.stop(n, null); synchronized (pkgs) { rev++; if (app == null || !n.equals(app.packageName)) pkgs.remove(n); } }
     /** Where the files of another app lie: on a phone none of these is missing, and apps that list what is installed make a File of each */
     static void place(ApplicationInfo a, String file) {
         a.sourceDir = a.publicSourceDir = file;
@@ -157,8 +158,9 @@ public abstract class Pm extends IPackageManager.Stub {
         a.initForUser(0);
     }
     PackageParser.Package pkg(String n) {
+        int r = rev;
         PackageParser.Package p = pkgs.get(n);
-        if (p == null && n != null && !"android".equals(n)) { Apps.App a = seen(n); if (a != null) try { p = new PackageParser().parsePackage(new File(a.file), 0); sign(p, a.file); p.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0); if (p.applicationInfo.processName == null) p.applicationInfo.processName = n; p.applicationInfo.uid = UID + 1; p.applicationInfo.splitSourceDirs = p.applicationInfo.splitPublicSourceDirs = p.splitCodePaths; place(p.applicationInfo, p.baseCodePath); if (Realm.guest() == null) pkgs.put(n, p); } catch (Exception e) { return null; } }
+        if (p == null && n != null && !"android".equals(n)) { Apps.App a = seen(n); if (a != null) try { p = new PackageParser().parsePackage(new File(a.file), 0); sign(p, a.file); p.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0); if (p.applicationInfo.processName == null) p.applicationInfo.processName = n; p.applicationInfo.uid = UID + 1; p.applicationInfo.splitSourceDirs = p.applicationInfo.splitPublicSourceDirs = p.splitCodePaths; place(p.applicationInfo, p.baseCodePath); if (Realm.guest() == null) synchronized (pkgs) { if (rev == r) pkgs.put(n, p); } } catch (Exception e) { return null; } }
         if (p == null && "android".equals(n)) {
             try {
                 p = new PackageParser().parsePackage(new File("/system/framework/framework-res.apk"), 0);
@@ -176,6 +178,16 @@ public abstract class Pm extends IPackageManager.Stub {
     private static final String PLATFORM = "MIIBWzCCAQCgAwIBAgIBATAKBggqhkjOPQQDAjAdMRswGQYDVQQDDBJUaW55ZHJvaWQgcGxhdGZvcm0wIBcNMjYxMjI4MDI1MTU1WhgPMjA2NjEyMTgwMjUxNTVaMB0xGzAZBgNVBAMMElRpbnlkcm9pZCBwbGF0Zm9ybTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABHWcTuqAhlFfK48vHnQ/un8+AuN3o+vXFI9VKSxFTNFX5kTi+o8ZSaqfn2ciRp662JZlq/pILQlTM6gIPL0n2rijLzAtMAwGA1UdEwQFMAMBAf8wHQYDVR0OBBYEFJg346cMRjH6OWhFXLMyof/eoVegMAoGCCqGSM49BAMCA0kAMEYCIQC22kVS+trPgn1BnypJH82Lu5Ne3wwlxRa9mUvJEfrmRAIhAPGNV+avyVPfi3pKnWieLeyaln3Jdu1Rh36vihbSnQsh";
     static final int DANGER = PermissionInfo.PROTECTION_DANGEROUS;
     static final ArraySet<String> granted = new ArraySet<>();
+    /** Runtime grants of helpers beside the app, by package */
+    static final HashMap<String, java.util.Set<String>> otherGrants = new HashMap<>();
+    static void grant(String pkg, String perm, boolean on) {
+        if (get().app != null && pkg.equals(get().app.packageName)) { synchronized (granted) { if (on) granted.add(perm); else granted.remove(perm); } return; }
+        synchronized (otherGrants) { java.util.Set<String> s = otherGrants.computeIfAbsent(pkg, Pm::grants); if (on) s.add(perm); else s.remove(perm); }
+    }
+    static void setGrants(String pkg, java.util.Set<String> g) {
+        if (get().app != null && pkg.equals(get().app.packageName)) { synchronized (granted) { granted.clear(); granted.addAll(g); } return; }
+        synchronized (otherGrants) { otherGrants.put(pkg, new ArraySet<>(g)); }
+    }
     /** What somebody has allowed an app with `pm grant`: a file for each app that has any. */
     static final File GRANTS = new File("/data/system/grants");
     static java.util.Set<String> grants(String pkg) { ArraySet<String> s = new ArraySet<>(); File f = new File(GRANTS, pkg); if (f.exists()) try { for (String x : Apps.read(f).split("\n")) if (!x.isEmpty()) s.add(x); } catch (java.io.IOException e) { } return s; }
@@ -196,13 +208,23 @@ public abstract class Pm extends IPackageManager.Stub {
     int perm(String name, String pkg) {
         PackageParser.Package p = pkg(pkg);
         if (p == null) return -1;
-        if ("android".equals(pkg) || p == app && Probe.may(name)) return 0;
+        Probe cur = Probe.current();
+        boolean self = cur != null && pkg.equals(cur.on != null ? cur.on.packageName : app != null ? app.packageName : null);
+        if ("android".equals(pkg) || self && Probe.may(name)) return 0;
         // the shared storage is open to every app that asks for it
-        if (dangerous(name) && !name.endsWith("_EXTERNAL_STORAGE") && !name.endsWith("MEDIA_LOCATION")) return granted.contains(name) ? 0 : -1;
+        if (dangerous(name) && !name.endsWith("_EXTERNAL_STORAGE") && !name.endsWith("MEDIA_LOCATION")) {
+            if (p == app) { synchronized (granted) { return granted.contains(name) ? 0 : -1; } }
+            synchronized (otherGrants) { return otherGrants.computeIfAbsent(pkg, Pm::grants).contains(name) ? 0 : -1; }
+        }
         return p.requestedPermissions.contains(name) ? 0 : -1;
     }
     public int checkPermission(String perm, String pkg, int user) { return perm(perm, pkg); }
-    public int checkUidPermission(String perm, int uid) { return uid == 1000 ? 0 : app == null ? -1 : perm(perm, app.packageName); }
+    public int checkUidPermission(String perm, int uid) {
+        if (uid == 1000) return 0;
+        Probe g = Realm.guest();
+        String p = g != null ? g.on.packageName : app == null ? null : app.packageName;
+        return p == null ? -1 : perm(perm, p);
+    }
 
     public ApplicationInfo getApplicationInfo(String n, int flags, int user) {
         PackageParser.Package p = pkg(n);
@@ -335,13 +357,17 @@ public abstract class Pm extends IPackageManager.Stub {
         return null;
     }
     public ProviderInfo resolveContentProvider(String auth, int flags, int user) {
+        Probe g = Realm.guest();
+        if (g != null && g.own != null) for (PackageParser.Provider a : g.own.providers) if (a.info.authority != null) for (String s : a.info.authority.split(";")) if (s.equals(auth)) return PackageParser.generateProviderInfo(a, flags | 0x200, st, 0);
         if (app != null) for (PackageParser.Provider a : app.providers) if (a.info.authority != null) for (String s : a.info.authority.split(";")) if (s.equals(auth)) return PackageParser.generateProviderInfo(a, flags | 0x200, st, 0);
         return Store.info(auth);
     }
-    List<ProviderInfo> providers() {
+    List<ProviderInfo> providers() { return providers(app); }
+    List<ProviderInfo> providers(PackageParser.Package p) {
         ArrayList<ProviderInfo> l = new ArrayList<>();
+        if (p == null) return l;
         // everything runs in the one process there is
-        for (PackageParser.Provider a : app.providers) if (on(a.info) && !a.info.multiprocess && main(a.info.processName)) l.add(PackageParser.generateProviderInfo(a, 0x80, st, 0));
+        for (PackageParser.Provider a : p.providers) if (on(a.info) && !a.info.multiprocess && (p != app || main(a.info.processName))) l.add(PackageParser.generateProviderInfo(a, 0x80, st, 0));
         l.sort((x, y) -> y.initOrder - x.initOrder);
         return l;
     }
@@ -386,7 +412,8 @@ public abstract class Pm extends IPackageManager.Stub {
     /** Whom an intent asks: the app, or a helper beside it, if it is named */
     private PackageParser.Package whose(Intent i) {
         String n = i.getComponent() == null ? i.getPackage() : i.getComponent().getPackageName();
-        return n != null && !n.equals(app.packageName) && Realm.helper(n) != null ? pkgs.get(n) : app;
+        if (n != null && !n.equals(app.packageName) && Realm.helper(n) != null) { PackageParser.Package p = pkgs.get(n); if (p != null) return p; }
+        return app;
     }
     private <C extends PackageParser.Component<? extends IntentFilter>> void find(List<C> from, Intent i, String type, int flags, List<ResolveInfo> out, Conv<C> f) {
         ComponentName want = i.getComponent();

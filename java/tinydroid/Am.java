@@ -62,11 +62,11 @@ public abstract class Am extends IActivityManager.Stub {
         if (SystemProperties.getBoolean("debug.probe", false)) Runtime.getRuntime().halt(0);
         Sys.host("home");
     }
-    public void startDelegateShellPermissionIdentity(int uid, String[] perms) { Probe.shell = Probe.now != null; Probe.only = perms == null ? null : new android.util.ArraySet<>(perms); }
-    public void stopDelegateShellPermissionIdentity() { Probe.shell = false; Probe.only = null; }
+    public void startDelegateShellPermissionIdentity(int uid, String[] perms) { Probe p = Probe.current(); if (p != null) { p.shell = true; p.only = perms == null ? null : new android.util.ArraySet<>(perms); } }
+    public void stopDelegateShellPermissionIdentity() { Probe p = Probe.current(); if (p != null) { p.shell = false; p.only = null; } }
 
     // ---- broadcasts ----
-    static class Rec { IIntentReceiver r; IntentFilter f; String perm; final int in = Realm.now(); }
+    static class Rec { IIntentReceiver r; IntentFilter f; String perm, pkg; final int in = Realm.now(); }
     final ArrayList<Rec> recs = new ArrayList<>();
     static Intent battery() {
         Intent i = new Intent(Intent.ACTION_BATTERY_CHANGED);
@@ -78,7 +78,9 @@ public abstract class Am extends IActivityManager.Stub {
         if (f.hasAction(Intent.ACTION_BATTERY_CHANGED)) sticky = battery();
         else if (f.hasAction("android.net.conn.CONNECTIVITY_CHANGE")) sticky = Radio.linked();
         if (r != null) {
-            Rec k = new Rec(); k.r = r; k.f = f; k.perm = perm; synchronized (recs) { recs.add(k); }
+            Probe g = Realm.guest();
+            Rec k = new Rec(); k.r = r; k.f = f; k.perm = perm; k.pkg = pkg != null ? pkg : g != null ? g.on.packageName : Pm.get().app.packageName;
+            synchronized (recs) { recs.add(k); }
             if (sticky != null) try { app.scheduleRegisteredReceiver(r, sticky, -1, null, null, false, true, 0, PROC_TOP); } catch (RemoteException e) { }
         }
         return sticky;
@@ -88,8 +90,9 @@ public abstract class Am extends IActivityManager.Stub {
     public int broadcastIntentWithFeature(IApplicationThread c, String feat, Intent i, String type, IIntentReceiver done, int code, String data, Bundle ex, String[] perms, int op, Bundle opts, boolean serialized, boolean sticky, int user) {
         i = new Intent(i);
         ArrayList<Rec> here = new ArrayList<>();
-        boolean mine = i.getPackage() == null || i.getPackage().equals(Pm.get().app.packageName);
-        if (i.getComponent() == null && mine) synchronized (recs) { for (Rec k : recs) if (Pm.match(k.f, i, type) >= 0 && (c == null || holds(k.perm))) here.add(k); }
+        String toPkg = i.getPackage();
+        boolean mine = toPkg == null || toPkg.equals(Pm.get().app.packageName);
+        if (i.getComponent() == null) synchronized (recs) { for (Rec k : recs) if ((toPkg == null || toPkg.equals(k.pkg)) && Pm.match(k.f, i, type) >= 0 && (c == null || holds(k.perm))) here.add(k); }
         ArrayList<ResolveInfo> named = new ArrayList<>();
         // since Android 8 a message for everybody reaches only those who listen at the moment, unless it needs a permission that only related apps have
         boolean all = c == null || i.getComponent() != null || i.getPackage() != null || (i.getFlags() & Intent.FLAG_RECEIVER_INCLUDE_BACKGROUND) != 0 || Pm.get().app.applicationInfo.targetSdkVersion < 26 || related(perms);
@@ -117,7 +120,11 @@ public abstract class Am extends IActivityManager.Stub {
         } catch (RemoteException e) { Log.w("tinydroid", "broadcast", e); }
         return 0;
     }
-    private static boolean holds(String perm) { return perm == null || Pm.get().perm(perm, Pm.get().app.packageName) == 0; }
+    private static boolean holds(String perm) {
+        if (perm == null) return true;
+        Probe g = Realm.guest();
+        return Pm.get().perm(perm, g != null ? g.on.packageName : Pm.get().app.packageName) == 0;
+    }
     private static boolean related(String[] perms) {
         if (perms == null || perms.length == 0) return false;
         for (String p : perms) { PermissionInfo x = Pm.permission(Pm.get().app, p); if (x == null || (x.protectionLevel & PermissionInfo.PROTECTION_MASK_BASE) != PermissionInfo.PROTECTION_SIGNATURE) return false; }
@@ -341,6 +348,14 @@ public abstract class Am extends IActivityManager.Stub {
     }
 
     // ---- providers ----
+    private final java.util.HashMap<String, IContentProvider> provs = new java.util.HashMap<>();
+    public void publishContentProviders(IApplicationThread c, List<ContentProviderHolder> l) {
+        if (l == null) return;
+        synchronized (provs) {
+            for (ContentProviderHolder h : l) if (h != null && h.info != null && h.info.authority != null && h.provider != null)
+                for (String s : h.info.authority.split(";")) provs.put(s, h.provider);
+        }
+    }
     public ContentProviderHolder getContentProvider(IApplicationThread c, String pkg, String auth, int user, boolean stable) {
         if ("settings".equals(auth)) {
             ProviderInfo p = new ProviderInfo(); p.authority = auth; p.name = "Settings"; p.packageName = "android"; p.applicationInfo = new ApplicationInfo(); p.applicationInfo.packageName = "android"; p.applicationInfo.uid = 1000;
@@ -352,6 +367,11 @@ public abstract class Am extends IActivityManager.Stub {
         if (p == null) return null;
         ContentProviderHolder h = new ContentProviderHolder(p);
         if (Store.ours(p.name)) h.provider = Store.provider(auth);
+        else if (Realm.guest() != null && !p.packageName.equals(Realm.guest().on.packageName)) {
+            IContentProvider x;
+            synchronized (provs) { x = provs.get(auth); }
+            if (x != null) h.provider = android.content.ContentProviderNative.asInterface(Realm.see(x.asBinder()));
+        }
         h.noReleaseNeeded = true;
         return h;
     }

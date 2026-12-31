@@ -72,7 +72,7 @@ public abstract class Access extends IAccessibilityManager.Stub {
         l.all = this;
         try { c.init(l, CONNECTION, new Binder()); } catch (RemoteException e) { }
     }
-    public void unregisterUiTestAutomationService(IAccessibilityServiceClient c) { if (who == null) return; who = null; info = null; tell(); }
+    public void unregisterUiTestAutomationService(IAccessibilityServiceClient c) { if (who == null) return; who = null; info = null; tell(); Wm.get().thawRotation(); }
     /** This process (Realm) is not there any more. */
     void left(int n) { if (who != null && Realm.home(who.asBinder()) == n) unregisterUiTestAutomationService(who); }
 

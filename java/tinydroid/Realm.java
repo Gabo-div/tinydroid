@@ -46,7 +46,7 @@ final class Realm {
     private volatile boolean over;
     /** What the main thread of the app does when nothing is left of these tests: whoever waits for their end hears of it. */
     private final ArrayList<Runnable> after = new ArrayList<>();
-    private boolean ready;
+    private boolean ready, counted;
     private ClassLoader loader;
     /** (its main thread knows this only as long as somebody else holds it) */
     private LoadedApk apk;
@@ -119,7 +119,7 @@ final class Realm {
     /** The tests that the current thread belongs to, null: it belongs to the app */
     static Probe guest() { int n = now(); if (n == 0) return null; synchronized (all) { return all.get(n).guest; } }
     /** Does any running helper want animations off? */
-    static boolean still() { synchronized (all) { for (Realm r : all) if (r != null && !r.over && r.guest != null && r.guest.still) return true; } return false; }
+    static boolean still() { synchronized (all) { for (Realm r : all) if (r != null && !r.over && r.guest != null && r.guest.still) return true; return false; } }
     /** The class loader of the app, also while its Application is being made */
     static ClassLoader classes() { return Boot.thread.getPackageInfoNoCheck(Pm.get().app.applicationInfo, Am.compat()).getClassLoader(); }
     /** What the app has besides its own */
@@ -166,6 +166,7 @@ final class Realm {
         // the rules of the app for the network are there already, and the platform falls if it finds them when it puts them there: this thread does not see them until then
         Providers.beginThreadProviderList(ProviderList.remove(Providers.getFullProviderList(), "AndroidNSSP"));
         synchronized (all) {
+            r.counted = true;
             if (busy++ == 0) {
                 Locale l = Locale.getDefault(), show = Locale.getDefault(Locale.Category.DISPLAY), form = Locale.getDefault(Locale.Category.FORMAT);
                 TimeZone zone = TimeZone.getDefault();
@@ -183,13 +184,13 @@ final class Realm {
         }
         Bundle core = new Bundle();
         core.putString("time_12_24", Boot.hours());
-        t.bindApplication(r.name, i, ProviderInfoList.fromList(new ArrayList<>()), g == null ? null : g.name, null, g == null ? null : g.args, g, g == null ? null : Sys.implement(Probe.Hand.class), 0, false, false, false, false, new Configuration(Boot.config()), null, null, core, "unknown", null, null, new long[0]);
+        t.bindApplication(r.name, i, ProviderInfoList.fromList(g == null ? new ArrayList<>() : pm.providers(g.own)), g == null ? null : g.name, null, g == null ? null : g.args, g, g == null ? null : Sys.implement(Probe.Hand.class), 0, false, false, false, false, new Configuration(Boot.config()), null, null, core, "unknown", null, null, new long[0]);
         new Handler().post(() -> { Providers.endThreadProviderList(null); r.ready(); });
         Log.i("tinydroid", "process " + r.name + " (" + r.pid + ") begins");
         synchronized (all) { r.app = t; all.notifyAll(); }
     }
     /** It has set what whoever begins sets for all. The app may have set that in another way: it gets it back when nobody else is about to do so. */
-    private void ready() { synchronized (all) { if (ready) return; ready = true; if (--busy == 0) { back.run(); back = null; } } }
+    private void ready() { synchronized (all) { if (ready || !counted) return; ready = true; if (--busy == 0) { back.run(); back = null; } } }
     private static Runnable back;
     private static int busy;
     /** Nobody is in it any more. */
@@ -197,8 +198,8 @@ final class Realm {
         Realm r;
         synchronized (all) { r = all.get(n); }
         if (r.guest != null) Access.get().left(n);
-        synchronized (all) { r.over = true; if (r.app == null) next = null; all.notifyAll(); }
-        if (r.app != null) r.bury();
+        synchronized (all) { r.over = true; if (r.app == null && r.guest == null) next = null; all.notifyAll(); }
+        if (r.app != null) r.bury(); else r.ready();
         // (what others make of its end waits for the main thread, and this comes behind it)
         if (r.guest != null) { boolean s = r.guest.still; new Handler(Boot.looper).post(() -> { synchronized (all) { r.guest = null; all.notifyAll(); } if (s) Wm.get().scales(); for (Runnable x : r.after) x.run(); }); }
     }

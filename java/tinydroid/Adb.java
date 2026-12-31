@@ -505,7 +505,7 @@ final class Adb {
                 if (!k.requestedPermissions.contains(q)) return fail("\nException occurred while executing '" + c + "':\njava.lang.SecurityException: Package " + p + " has not requested permission " + q) + 254;
                 Pm.grants(p, g -> {
                     if (c.equals("grant")) g.add(q); else g.remove(q);
-                    if (p.equals(Pm.get().app.packageName)) { Pm.granted.clear(); Pm.granted.addAll(g); }
+                    Pm.setGrants(p, g);
                 });
                 return 0;
             }
@@ -573,6 +573,7 @@ final class Adb {
                     o.append("Success").append(f.contains("-i") ? " (-i was left out: only an app that installs another one counts as its installer)" : "").append('\n');
                     // the home screen shows what there is now; an app whose code was replaced ends
                     if (front || Pm.get().home()) Atm.get().over();
+                    later = Realm.stop(p.packageName, () -> done(0));
                     return 0;
                 }
             }

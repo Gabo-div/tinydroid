@@ -592,8 +592,21 @@ public abstract class Wm extends IWindowManager.Stub {
     boolean fingers = !Boot.tv();
     public void setInTouchMode(boolean on) { fingers = on; }
     private boolean frozen;
-    public void freezeRotation(int r) { frozen = true; int k = r < 0 ? Sys.display()[4] : r; new Handler(Boot.looper).post(() -> { user = k; Atm.get().follow(); }); }
-    public void thawRotation() { frozen = false; }
+    private int before;
+    public void freezeRotation(int r) {
+        int k = r < 0 ? Sys.display()[4] : r;
+        new Handler(Boot.looper).post(() -> {
+            if (!frozen) { before = user; frozen = true; }
+            if (user != k) { user = k; Atm.get().follow(); }
+        });
+    }
+    public void thawRotation() {
+        new Handler(Boot.looper).post(() -> {
+            if (!frozen) return;
+            frozen = false;
+            if (user != before) { user = before; Atm.get().follow(); }
+        });
+    }
     public boolean isRotationFrozen() { return frozen; }
     /** Text typed on the host's keyboard. */
     static void type(String s) {

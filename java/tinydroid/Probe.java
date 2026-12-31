@@ -43,8 +43,8 @@ final class Probe extends IInstrumentationWatcher.Stub {
         name = n; this.on = on; this.file = file; this.to = to;
         args = b == null ? new Bundle() : new Bundle(b);
         form = args.getString(FORM);
-        args.remove(FORM);
         still = args.getBoolean(STILL);
+        args.remove(FORM);
         args.remove(STILL);
     }
     /** Do any running tests want animations off? */
@@ -162,9 +162,8 @@ final class Probe extends IInstrumentationWatcher.Stub {
             int[] d = Sys.display();
             return android.graphics.Bitmap.createBitmap(px, d[0], d[1], android.graphics.Bitmap.Config.ARGB_8888);
         }
-        public void grantRuntimePermission(String pkg, String perm, int user) { change(pkg, perm, true); }
-        public void revokeRuntimePermission(String pkg, String perm, int user) { change(pkg, perm, false); }
-        private static void change(String pkg, String perm, boolean on) { if (pkg.equals(Pm.get().app.packageName)) if (on) Pm.granted.add(perm); else Pm.granted.remove(perm); }
+        public void grantRuntimePermission(String pkg, String perm, int user) { Pm.grant(pkg, perm, true); }
+        public void revokeRuntimePermission(String pkg, String perm, int user) { Pm.grant(pkg, perm, false); }
         public void adoptShellPermissionIdentity(int uid, String[] perms) { Am.get().startDelegateShellPermissionIdentity(uid, perms); }
         public void dropShellPermissionIdentity() { Am.get().stopDelegateShellPermissionIdentity(); }
         /** The command belongs to the shell and not to the app. */
@@ -181,8 +180,9 @@ final class Probe extends IInstrumentationWatcher.Stub {
         private static void pass(InputStream a, OutputStream z) { try (InputStream i = a; OutputStream o = z) { byte[] b = new byte[8192]; for (int n; (n = i.read(b)) > 0; ) { o.write(b, 0, n); o.flush(); } } catch (IOException e) { } }
     }
 
-    /** Whom the app is for a while: the shell, which may do what the app may not. All of it, or these permissions. */
-    static boolean shell;
-    static Set<String> only;
-    static boolean may(String perm) { return shell && (only == null || only.contains(perm)); }
+    /** Whom this test run is for a while: the shell, which may do what the app may not. All of it, or these permissions. */
+    boolean shell;
+    Set<String> only;
+    static Probe current() { Probe g = Realm.guest(); return g != null ? g : now; }
+    static boolean may(String perm) { Probe p = current(); return p != null && p.shell && (p.only == null || p.only.contains(perm)); }
 }

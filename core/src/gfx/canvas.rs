@@ -47,6 +47,20 @@ pub struct Look {
     pub l: i32, pub t: i32, pub r: i32, pub b: i32, pub tx: f32, pub ty: f32, pub tz: f32, pub elev: f32, pub rot: f32, pub rx: f32, pub ry: f32, pub sx: f32, pub sy: f32, pub pv: Option<(f32, f32)>,
     pub alpha: f32, pub clip: bool, pub clipr: Option<IRect>, pub overlap: bool, pub anim: Option<Matrix>, pub stat: Option<Matrix>, pub layer: u8, pub lpaint: Option<Rc<Paint>>, pub outline: Outline, pub clip_outline: bool, pub reveal: Option<(f32, f32, f32)>, pub cam: f32, pub dark: bool, pub shc: (u32, u32),
 }
+#[derive(Clone)]
+pub struct Node {
+    pub ops: Rc<Vec<Op>>, pub id: u64, pub name: String, look: Look, pub valid: bool, pub ver: u32, /* where it is on the screen and what it looked like, and in which round that was found out */ pub seen: std::cell::Cell<(IRect, u64, u64)>, pub round: std::cell::Cell<u32>,
+    /* the same for whoever looks for changes; and the list and the look that it had then, if it has others by now */ pub last: RefCell<Option<Box<super::damage::Last>>>, pub old: RefCell<Option<Rc<Vec<Op>>>>, pub was: RefCell<Option<Box<Look>>>,
+}
+impl std::ops::Deref for Node { type Target = Look; fn deref(&self) -> &Look { &self.look } }
+/// Whatever changes in its look: how it was on the last picture is kept until the next one.
+impl std::ops::DerefMut for Node {
+    fn deref_mut(&mut self) -> &mut Look {
+        let was = self.was.get_mut();
+        if was.is_none() && self.last.get_mut().as_ref().is_some_and(|l| l.round != 0) { *was = Some(Box::new(self.look.clone())); }
+        &mut self.look
+    }
+}
 #[derive(Clone, Default)]
 pub enum Outline { #[default] None, Empty, Round(IRect, f32, f32), Path(Rc<Path>, f32) }
 impl Node {
@@ -97,6 +111,24 @@ impl Place {
             self.whole(&mut t);
             self.m = t;
         } else { self.m = self.m.mul(&m); }
+    }
+    /// What is as large as a page, and only somewhere else, stands on whole pixels. An animation has it between two of them most of the time, and then nothing of it would be the same as in the picture before
+    /// (gfx/damage.rs): all of it had to be painted, and in letters that are not sharp.
+    fn settle(&mut self, w: f32, h: f32) {
+        const PAGE: f32 = 131072.;
+        if w * h < PAGE || self.m == Matrix::ID || !self.m.is_translate() || self.m.0[6] != 0. || self.m.0[7] != 0. { return; }
+        // (whole pixels are among them below something that is turned, and what is sent away stays away)
+        let (x, y) = ((self.m.0[2] + 0.5).floor(), (self.m.0[5] + 0.5).floor());
+        if !(x.abs() < 1e7 && y.abs() < 1e7) { return; }
+        self.o = (self.o.0 + x as i32, self.o.1 + y as i32);
+        self.m = Matrix::ID;
+    }
+    /// From where its parent stands to where this one does
+    pub fn enter(&mut self, n: &Node) {
+        self.concat(&Matrix::translate(n.l as f32, n.t as f32));
+        if let Some(s) = &n.stat { self.concat(s); } else if let Some(a) = &n.anim { self.concat(a); }
+        self.concat(&n.matrix());
+        self.settle(n.w(), n.h());
     }
     fn whole(&mut self, m: &mut Matrix) {
         let (x, y) = (m.0[2].floor(), m.0[5].floor());
@@ -853,8 +885,7 @@ impl Ren {
         if self.screen && self.lays.is_empty() && n.seen.get().0.sect(&self.st.last().unwrap().clip).empty() { return; }
         let z = n.z().min(48.);
         self.save();
-        self.concat(&Matrix::translate(n.l as f32, n.t as f32));
-        self.concat(&n.matrix());
+        self.s().p.enter(n);
         let m = self.matrix();
         if m.axis() && m.0[0] > 0. && m.0[0] == m.0[4] { self.cast(n, &r, rad, (n.z() * m.0[0]).min(48. * m.0[0].min(1.)), n.alpha * a * self.alpha as f32 / 255., &m); self.restore(); return; }
         // never darken what the node itself covers
@@ -951,9 +982,7 @@ impl Ren {
         self.nodes += 1;
         let d = self.depth();
         self.save();
-        self.concat(&Matrix::translate(n.l as f32, n.t as f32));
-        if let Some(s) = &n.stat { self.concat(s); } else if let Some(a) = &n.anim { self.concat(a); }
-        self.concat(&n.matrix());
+        self.s().p.enter(&n);
         let b = Rect::new(0., 0., n.w(), n.h());
         if n.clip { self.clip_rect(&b, 1); }
         if let Some(c) = &n.clipr { self.clip_rect(&c.f(), 1); }

@@ -195,11 +195,8 @@ impl Walk {
             if !again { l.round = 0; n.seen.set((none, 0, 0)); }
             return none;
         }
-        // as Ren::node does it
         let mut q = *p;
-        q.concat(&Matrix::translate(n.l as f32, n.t as f32));
-        if let Some(s) = &n.stat { q.concat(s); } else if let Some(a) = &n.anim { q.concat(a); }
-        q.concat(&n.matrix());
+        q.enter(&n);
         let whole = q.m == Matrix::ID;
         let size = Rect::new(0., 0., n.w(), n.h());
         let dev = |r: &Rect| IRect::of(&q.m.map_rect(r)).by(q.o.0, q.o.1);

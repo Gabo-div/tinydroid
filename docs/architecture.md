@@ -221,7 +221,7 @@ Every frame begins with finding out how it differs from the one before (`look` i
 2. Shadows, rounded corners, layers, windows, videos and the status bar are items, too.
 3. `plan` chooses one move for the whole frame, the one that the largest part of the screen makes. Pixels whose contents moved by that distance are copied, the rest is drawn as a few rectangles that do not overlap. Without a difference there is no frame.
 
-Copying has to give the same pixels as drawing. For that, the position in whole pixels is kept apart from the matrix (`Place`), and rows are counted from the origin of a shape, not from the edge of a strip.
+Copying has to give the same pixels as drawing. For that, the position in whole pixels is kept apart from the matrix (`Place`), and rows are counted from the origin of a shape, not from the edge of a strip. A page that slides in is somewhere between two pixels in nearly every frame, and then nothing of it could be copied. So whatever is large and only moves stands on whole pixels (`Place::settle`).
 
 Dialogs and menus come and go as their style says. `Trips.java` works out all of the way before it begins, and the compositor puts the window where it is in each frame (`Trip` in `fw/anim.rs`). The views of a window let go of what they have drawn before anybody hears that it is over, so the one that goes is a copy of what was in the last frame (`kept` in `gfx/damage.rs`). The app and the compositor share a thread. After the app was busy for long, the window goes on from where it was, or most of the way would be missing. The windows of activities take the place of one another at once.
 

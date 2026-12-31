@@ -179,6 +179,78 @@ fn as_if_painted() {
     assert_eq!(bad, 0);
     assert!(moves * 4 > count);
 }
+/// One page goes to the side and another one follows it. An animation has them between two pixels in nearly every picture, and what they show is copied all the same: only the edge where more of
+/// it comes in is painted.
+#[test]
+fn pages_that_slide() {
+    let full = IRect::new(0, 0, W, H);
+    let page = |c: u32| { let cards = (0..9).map(|k| Op::Node(node(20, 20 + k * 70, W - 40, 60, vec![Op::RRect(Rect::new(0., 0., (W - 40) as f32, 60.), 16., 16., ink(c ^ 0x10_2030 * k as u32)), Op::Oval(Rect::new(12., 10., 52., 50.), ink(!0))]))); node(0, 0, W, H, std::iter::once(Op::Color(c, SRC_OVER)).chain(cards).collect()) };
+    let (a, b) = (page(0xffe0_e8f0), page(0xfff0_e0d0));
+    let root = node(0, 0, W, H, vec![Op::Node(a.clone()), Op::Node(b.clone())]);
+    let (mut px, mut q, mut painted) = (vec![0u32; (W * H) as usize], vec![0u32; (W * H) as usize], 0);
+    for k in 0..=24 {
+        let t = 1. - (1. - k as f32 / 24.).powi(3);
+        // an animation has the one, the other one was told where to be
+        a.borrow_mut().anim = Some(Matrix::translate(-t * W as f32, 0.));
+        b.borrow_mut().tx = (1. - t) * W as f32;
+        let mut w = Walk::new(k + 1);
+        w.node(&root, &Place::ZERO, full, None);
+        w.end();
+        let p = plan(&w.items, &full, &if k == 0 { vec![full] } else { vec![] }, true);
+        unsafe { shift(px.as_mut_ptr() as *mut u8, W as usize * 4, 4, p.v, &p.copy); }
+        for r in &p.paint { picture(&root, &mut px, 64, *r); }
+        picture(&root, &mut q, 1280, full);
+        assert!(px == q, "picture {k}");
+        if k > 0 { painted += p.paint.iter().map(|r| r.w() * r.h()).sum::<i32>(); }
+    }
+    assert!(painted < 2 * W * H, "{:.1} times the screen was painted", painted as f32 / (W * H) as f32);
+}
+/// All of it, painted once
+fn whole(root: &N) -> Vec<u32> { let full = IRect::new(0, 0, W, H); let mut px = vec![0u32; (W * H) as usize]; let mut w = Walk::new(1); w.node(root, &Place::ZERO, full, None); w.end(); picture(root, &mut px, 1280, full); px }
+/// A list that is turned over, and its rows once more, as a chat has them that begins below: they are where rows are that nobody has turned, however large.
+#[test]
+fn rows_that_are_turned_back() {
+    let row = |t: i32, k: u32| node(0, t, W, 400, vec![Op::Rect(Rect::new(10., 10., (W - 10) as f32, 390.), ink(0xff30_60a0 + k * 0x40_2010)), Op::Oval(Rect::new(20., 20., 90., 60.), ink(!0))]);
+    let list = |rows: Vec<N>| node(0, 0, W, H, std::iter::once(Op::Color(0xffe0_e8f0, SRC_OVER)).chain(rows.into_iter().map(Op::Node)).collect());
+    let plain = whole(&list(vec![row(H - 400, 0), row(H - 800, 1)]));
+    for (rot, sx, sy) in [(180., 1., 1.), (0., 1., -1.), (0., -1., -1.)] {
+        let turn = |n: N| { { let mut m = n.borrow_mut(); (m.rot, m.sx, m.sy) = (rot, sx, sy); } n };
+        assert!(whole(&turn(list(vec![turn(row(0, 0)), turn(row(400, 1))]))) == plain, "{rot} {sx} {sy}");
+    }
+}
+/// A page that was sent further away than there are pixels is nowhere.
+#[test]
+fn a_page_far_away() {
+    let page = |x: f32, y: f32| { let p = node(0, 0, W, H, vec![Op::Color(0xff00_0000, SRC_OVER)]); (p.borrow_mut().tx, p.borrow_mut().ty) = (x, y); whole(&node(0, 0, W, H, vec![Op::Color(0xffe0_e8f0, SRC_OVER), Op::Node(p)])) };
+    let none = page(W as f32, 0.);
+    for v in [1e8, -1e8, f32::MAX, f32::MIN, f32::INFINITY, f32::NAN] { assert!(page(v, 0.) == none && page(0., v) == none, "{v}"); }
+}
+/// The shadow of something large that moves is where the thing itself is, whoever moves it, and none of it stays behind.
+#[test]
+fn a_card_and_its_shadow() {
+    let full = IRect::new(0, 0, W, H);
+    for by_animation in [false, true] {
+        let card = node(20, 60, 320, 440, vec![Op::RRect(Rect::new(0., 0., 320., 440.), 12., 12., ink(!0))]);
+        { let mut m = card.borrow_mut(); m.elev = 16.; m.outline = Outline::Round(IRect::new(0, 0, 320, 440), 12., 1.); }
+        let root = node(0, 0, W, H, vec![Op::Color(0xffe0_e8f0, SRC_OVER), Op::Barrier(true), Op::Node(card.clone()), Op::Barrier(false)]);
+        let (mut px, mut q) = (vec![0u32; (W * H) as usize], vec![0u32; (W * H) as usize]);
+        for k in 0..=24 {
+            let y = (1. - k as f32 / 24.).powi(3) * 200.;
+            if by_animation { card.borrow_mut().anim = Some(Matrix::translate(0., y)); } else { card.borrow_mut().ty = y; }
+            let mut w = Walk::new(k + 1);
+            w.node(&root, &Place::ZERO, full, None);
+            w.end();
+            let p = plan(&w.items, &full, &if k == 0 { vec![full] } else { vec![] }, true);
+            unsafe { shift(px.as_mut_ptr() as *mut u8, W as usize * 4, 4, p.v, &p.copy); }
+            for r in &p.paint { picture(&root, &mut px, 64, *r); }
+            picture(&root, &mut q, 1280, full);
+            assert!(px == q, "picture {k}, {by_animation}");
+        }
+        // as if it had always been there
+        card.borrow_mut().anim = None;
+        assert!(whole(&root) == px, "{by_animation}");
+    }
+}
 /// A window is over, and its views have let go of all that they had drawn: what was on the last picture can still be painted, and nothing else.
 #[test]
 fn a_window_that_is_over() {
@@ -204,8 +276,6 @@ fn a_window_that_is_over() {
     assert!(is == was);
     assert!(kept(&late, 7).is_none() && kept(&root, 8).is_none());
 }
-/// All of it, painted once
-fn whole(root: &N) -> Vec<u32> { let full = IRect::new(0, 0, W, H); let mut px = vec![0u32; (W * H) as usize]; let mut w = Walk::new(1); w.node(root, &Place::ZERO, full, None); w.end(); picture(root, &mut px, 1280, full); px }
 /// A sheet has slid out of its window, somebody puts it back for the next time, and the window goes: it goes as it was on the last picture. The same for one that has faded or was cut off, and for what is in it.
 #[test]
 fn what_was_put_back() {

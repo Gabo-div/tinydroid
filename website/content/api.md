@@ -77,7 +77,7 @@ A development build knows a few more options for tests, among them `--trace`. [B
 | `0` | The program has ended, or a script has run to its end. |
 | `1` | It could not start, or a command of a script failed. The error output says why. |
 | `2` | An option that does not exist, a value that does not fit, or an APK that is not there. |
-| `3` | Another device has this folder with data, or Tinydroid cannot make sure that it is the only one there. |
+| `3` | Another device has this folder with data (on Windows, another device runs on this computer, or Tinydroid cannot make sure that it is the only one). |
 
 An app that crashes does not change the code of a script. Look for `Crash(` in what the script prints.
 
@@ -174,10 +174,10 @@ The port is open to this computer only, and it does not ask for a key. If an adb
 | Log | `logcat` with the usual formats and filters, `-d`, `-c`, `-t`, `-T`, `-e`, `-m`, `--pid`, `-b crash` |
 | Pictures | `exec-out screencap -p`, of any app. Windows with `FLAG_SECURE` are black. |
 | Activities | `shell am start` with `-W`, `-S`, `-n`, `-a`, `-d` and extras, `am force-stop`, `am broadcast`, `am start-service` for the app in front. A link that an app has for itself (`-d shop://cart`) opens that app, whatever is in front. A web page opens in the browser of the computer |
-| Tests | `shell am instrument -w`, also with `-r`, `-m` and `-e`, if the test is signed with the same key as the app. A helper that tests nobody but itself and works with `UiAutomation`, as [Maestro](https://maestro.dev) and other tools bring one along, runs beside the app in front, and beside the next one if somebody calls it at a port |
+| Tests | `shell am instrument -w`, also with `-r`, `-m`, `-e` and `--no-window-animation`, if signed with the same key as the app. Helpers without screens run beside the app ([usage](../../docs/usage.md#developing-with-adb)) |
 | Packages | `shell pm list packages`, `path`, `clear`, `grant`, `revoke`, `resolve-activity --brief` |
 | Input and views | `shell input`, `uiautomator dump`, `monkey`. With a count of 1, `monkey` only opens an app. `ime set` chooses a keyboard that a helper brings, to write what no key has |
-| Films | `shell screenrecord`, and tools that bring version 4 of the server of scrcpy along: they get the picture and send input. There is no sound |
+| Films | `shell screenrecord`, and tools that bring version 4 of the server of scrcpy along: they get the picture and send input. There is no sound, and clipboard text from the computer is not copied |
 | Network | `shell svc wifi disable` and `enable`, `shell cmd connectivity airplane-mode enable` and `disable` |
 | State | `shell dumpsys` with `activity`, `battery`, `diskstats`, `display`, `meminfo`, `package`, `window`; `settings`, `appops`, `content`, `getprop` |
 | Shell | pipes, loops, variables, and about a hundred Unix commands. `adb shell toybox` prints their names. |
@@ -186,7 +186,7 @@ The port is open to this computer only, and it does not ask for a key. If an adb
 
 - One app is alive at a time, and every app gets a new process. `adb` stays connected over that. A plain `adb logcat` goes on with the next app, and so do the ports of `forward` and `reverse`. An open shell ends, and so does `logcat | grep` inside the device: filter on the computer instead.
 - The log begins anew with each app. `logcat -d` shows the lines of the app that is in front now.
-- Nobody sees a keyboard on the screen. It counts as open after a tap into a field all the same, so the first `input keyevent BACK` closes it and does nothing else. `dumpsys input_method` says `mInputShown=true` until then.
+- There is no on-screen keyboard, though tapping a text field opens a virtual one for `adb` and tests ([usage](../../docs/usage.md#developing-with-adb)).
 - `pidof` and `ps` give every app the same number, 4321.
 - The device announces one processor, `arm64-v8a`.
 - `wm size` and `wm density` only tell what is there. Choose the screen with `--size` and `--dpi`.

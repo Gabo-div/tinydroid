@@ -1,7 +1,7 @@
 #!/bin/bash
 # snapshot.sh <tinydroid binary> <image>: the state of a device gets a name and comes back, there or on another device (host/src/unix/snapshot.rs).
 set -o pipefail; B=$(realpath "$1"); I=$(realpath "$2"); cd "$(dirname "$0")/.."; T=$(mktemp -d); N=0; F=0; D=(); P=$((20000 + RANDOM % 9000)); ADB=$(realpath "$(command -v "${ADB:-adb}")")
-export HOME=$T ANDROID_ADB_SERVER_PORT=$((P + 9)); trap '"$ADB" kill-server; kill -9 ${D[@]}; wait ${D[@]} 2> /dev/null; rm -rf $T' EXIT
+export TOOLS=${TOOLS:-$HOME/tinydroid-tools} HOME=$T ANDROID_ADB_SERVER_PORT=$((P + 9)); trap '"$ADB" kill-server; kill -9 ${D[@]}; wait ${D[@]} 2> /dev/null; rm -rf $T' EXIT
 ok() { if eval "$2"; then N=$((N + 1)); else F=$((F + 1)); echo "FAILED: $1"; tail -6 $T/log$Q | cut -c1-200; fi; }
 now() { echo $(($(date +%s%N) / 1000000)); }
 # wait until something is so, for so many s

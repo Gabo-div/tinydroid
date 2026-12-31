@@ -485,7 +485,7 @@ async fn logcat(cx: &Cx, a: &[String], fd: &Fds, stays: bool, env_tags: Option<S
     while i < a.len() {
         let (x, from) = (a[i].as_str(), i);
         i += 1;
-        let (k, mut v) = match x.split_once('=') { Some((k, v)) if k.starts_with("--") => (k, Some(v.to_string())), _ if x.starts_with('-') && !x.starts_with("--") && x.len() > 2 => (&x[..2], Some(x[2..].to_string())), _ => (x, None) };
+        let (k, mut v) = match x.split_once('=') { Some((k, v)) if k.starts_with("--") => (k, Some(v.to_string())), _ if x.starts_with('-') && !x.starts_with("--") && x.len() > 2 && x.is_char_boundary(2) => (&x[..2], Some(x[2..].to_string())), _ => (x, None) };
         let mut val = |i: &mut usize| v.take().unwrap_or_else(|| { *i += 1; a.get(*i - 1).cloned().unwrap_or_default() });
         match k {
             "-d" => dump = true,

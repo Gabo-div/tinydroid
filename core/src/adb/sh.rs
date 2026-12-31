@@ -286,7 +286,8 @@ impl Parser {
         let mut v: Word = vec![];
         while self.i < self.s.len() {
             let c = self.peek();
-            if c.is_whitespace() || ";&|()<>".contains(c) { break; }
+            // stop only at ASCII shell blanks and operators so Unicode spaces (e.g. NBSP) are ordinary letters and never loop
+            if matches!(c, ' ' | '\t' | '\r' | '\n') || ";&|()<>".contains(c) { break; }
             self.i += 1;
             match c {
                 '\'' => { let mut t = String::new(); loop { if self.i >= self.s.len() { return Err(Bad::More); } let c = self.peek(); self.i += 1; if c == '\'' { break; } t.push(c); } v.push(Part::Quo(t)); }
@@ -352,22 +353,34 @@ impl Parser {
         }
     }
 }
-/// Put the texts of here-documents where they belong.
+/// Put the texts of here-documents where they belong, including inside $(..) and functions.
 fn fill(n: Node, d: &[String]) -> Node {
-    let r = |v: Vec<(u32, To)>| -> Vec<(u32, To)> { v.into_iter().map(|(f, t)| (f, match t { To::Here(w) => { let w = match &w[..] { [Part::Var(k, o, raw, _)] if o == "<<" => { let t = d[k.parse::<usize>().unwrap()].clone(); if raw == "raw" { vec![Part::Quo(t)] } else { let mut p = Parser { s: t.chars().collect(), i: 0, here: vec![], docs: vec![] }; let mut v = vec![]; let _ = p.quoted(&mut v, '\0'); v } } _ => w }; To::Here(w) } t => t })).collect() };
+    fn word(w: Word, d: &[String]) -> Word { w.into_iter().map(|p| match p { Part::Sub(n, q) => Part::Sub(Rc::new(fill((*n).clone(), d)), q), p => p }).collect() }
+    let r = |v: Vec<(u32, To)>| -> Vec<(u32, To)> {
+        v.into_iter().map(|(f, t)| (f, match t {
+            To::Here(w) => {
+                let w = match &w[..] {
+                    [Part::Var(k, o, raw, _)] if o == "<<" => { let t = d[k.parse::<usize>().unwrap()].clone(); if raw == "raw" { vec![Part::Quo(t)] } else { let mut p = Parser { s: t.chars().collect(), i: 0, here: vec![], docs: vec![] }; let mut v = vec![]; let _ = p.quoted(&mut v, '\0'); v } }
+                    _ => w,
+                };
+                To::Here(word(w, d))
+            }
+            To::Read(w) => To::Read(word(w, d)), To::Write(w) => To::Write(word(w, d)), To::Append(w) => To::Append(word(w, d)), To::Both(w) => To::Both(word(w, d)), To::Dup(s) => To::Dup(s),
+        })).collect()
+    };
     let b = |n: Box<Node>| Box::new(fill(*n, d));
     match n {
-        Node::Cmd(a, w, x) => Node::Cmd(a, w, r(x)),
+        Node::Cmd(a, w, x) => Node::Cmd(a.into_iter().map(|(k, v)| (k, word(v, d))).collect(), w.into_iter().map(|w| word(w, d)).collect(), r(x)),
         Node::Pipe(v) => Node::Pipe(v.into_iter().map(|n| fill(n, d)).collect()),
         Node::Seq(v) => Node::Seq(v.into_iter().map(|n| fill(n, d)).collect()),
         Node::Not(n) => Node::Not(b(n)), Node::Bg(n) => Node::Bg(b(n)), Node::Sub(n) => Node::Sub(b(n)),
         Node::And(x, y) => Node::And(b(x), b(y)), Node::Or(x, y) => Node::Or(b(x), b(y)),
         Node::If(v, e) => Node::If(v.into_iter().map(|(x, y)| (fill(x, d), fill(y, d))).collect(), e.map(b)),
         Node::While(x, y, u) => Node::While(b(x), b(y), u),
-        Node::For(v, l, n) => Node::For(v, l, b(n)),
-        Node::Case(w, v) => Node::Case(w, v.into_iter().map(|(p, n)| (p, fill(n, d))).collect()),
+        Node::For(v, l, n) => Node::For(v, l.map(|l| l.into_iter().map(|w| word(w, d)).collect()), b(n)),
+        Node::Case(w, v) => Node::Case(word(w, d), v.into_iter().map(|(p, n)| (p.into_iter().map(|w| word(w, d)).collect(), fill(n, d))).collect()),
         Node::With(n, x) => Node::With(b(n), r(x)),
-        n => n,
+        Node::Func(name, body) => Node::Func(name, Rc::new(fill((*body).clone(), d))),
     }
 }
 
@@ -491,12 +504,36 @@ impl Sh {
             return Ok(s[a..e].iter().collect());
         }
         if o == "/" || o == "//" {
-            let (a, b) = { let mut k = 0; let c: Vec<char> = x.chars().collect(); while k < c.len() && c[k] != '/' { if c[k] == '\\' { k += 1; } k += 1; } (c[..k.min(c.len())].iter().collect::<String>(), c.get(k + 1..).unwrap_or(&[]).iter().collect::<String>()) };
-            let sub = |t: &str| -> Word { let mut p = Parser { s: t.chars().collect(), i: 0, here: vec![], docs: vec![] }; p.word().unwrap_or_default() };
-            let p: Vec<(char, bool)> = Box::pin(self.fields(&sub(&a), fd, false)).await?.into_iter().flatten().collect();
-            let b = Box::pin(self.text(&sub(&b), fd)).await?;
+            let (a, b) = {
+                let (mut k, mut q) = (0, '\0');
+                let c: Vec<char> = x.chars().collect();
+                while k < c.len() {
+                    match c[k] {
+                        '/' if q == '\0' => break,
+                        '\\' if q != '\'' => { k += 2; continue; }
+                        '\'' if q == '\0' || q == '\'' => q = if q == '\0' { '\'' } else { '\0' },
+                        '"' if q == '\0' || q == '"' => q = if q == '\0' { '"' } else { '\0' },
+                        _ => {}
+                    }
+                    k += 1;
+                }
+                (c[..k.min(c.len())].iter().collect::<String>(), c.get(k + 1..).unwrap_or(&[]).iter().collect::<String>())
+            };
+            let sub = |t: &str| -> Result<Word, String> {
+                let mut p = Parser { s: t.chars().collect(), i: 0, here: vec![], docs: vec![] };
+                let mut w = vec![];
+                while p.i < p.s.len() { w.extend(p.word().map_err(|_| "bad substitution".to_string())?); if p.i < p.s.len() { w.push(Part::Lit(p.s[p.i].to_string())); p.i += 1; } }
+                Ok(w)
+            };
+            let p: Vec<(char, bool)> = Box::pin(self.fields(&sub(&a)?, fd, false)).await?.into_iter().flatten().collect();
+            let b = Box::pin(self.text(&sub(&b)?, fd)).await?;
+            let star = p.iter().any(|&(c, q)| !q && c == '*');
+            let plain = !p.iter().any(|&(c, q)| !q && "*?[".contains(c));
             let (mut r, mut i) = (String::new(), 0);
-            while i < s.len() { match (i + 1..=s.len()).rev().find(|e| glob(&p, &s[i..*e])) { Some(e) if !p.is_empty() => { r.push_str(&b); i = e; if o == "/" { r.extend(&s[i..]); break; } } _ => { r.push(s[i]); i += 1; } } }
+            while i < s.len() {
+                let hit = if p.is_empty() { None } else if plain { s.get(i..i + p.len()).is_some_and(|sl| sl.iter().zip(&p).all(|(a, b)| *a == b.0)).then_some(i + p.len()) } else { let most = if star { s.len() } else { (i + p.len()).min(s.len()) }; (i + 1..=most).rev().find(|e| glob(&p, &s[i..*e])) };
+                match hit { Some(e) => { r.push_str(&b); i = e; if o == "/" { r.extend(&s[i..]); break; } } None => { r.push(s[i]); i += 1; } }
+            }
             return Ok(r);
         }
         let p: Vec<(char, bool)> = Box::pin(self.fields(&w, fd, false)).await?.into_iter().flatten().collect();
@@ -930,5 +967,11 @@ mod tests {
         for s in ["if true", "echo 'a", "echo \"a", "a |", "a &&", "for i in 1; do", "(a", "$(a", "cat <<E\nx\n"] { assert_eq!(Parser::parse(s).err(), Some(Bad::More), "{s}"); }
         for s in ["fi", "a ;; b", "| a", ") x"] { assert!(matches!(Parser::parse(s), Err(Bad::At(_))), "{s}"); }
         assert!(like("*.apk", "a.apk") && like("[a-c]?*", "bxx") && !like("[!a]", "a") && like("a*b*c", "aXbYc"));
+        // Unicode blanks do not loop the parser, and here-documents inside $(..) and functions get their text
+        for s in ["echo a\u{00a0}b", "echo a | cat\u{3000}b", "x=$(cat <<E\nhello\nE\n)", "f() { cat <<E\nhi\nE\n}"] { assert!(Parser::parse(s).is_ok(), "{s}"); }
+        let Node::Func(_, body) = Parser::parse("f() { cat <<E\nhi\nE\n}").unwrap() else { panic!() };
+        assert!(!format!("{body:?}").contains("<<"));
+        let Node::Cmd(set, _, _) = Parser::parse("x=$(cat <<E\nhi\nE\n)").unwrap() else { panic!() };
+        assert!(!format!("{set:?}").contains("<<"));
     }
 }

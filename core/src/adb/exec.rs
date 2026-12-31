@@ -460,7 +460,7 @@ pub async fn wait(cx: &Cx, pid: u32) -> i32 {
     struct Front(Cx);
     impl Drop for Front { fn drop(&mut self) { self.0.0.hits.set(self.0.0.hits.get() | 1 << (HUP - 1)); } }
     let Some((c, code)) = every(cx.vm()).find(|a| a.pid() == pid).map(|a| (a.cx.clone(), a.code.clone())) else { return 127 };
-    let name = c.0.line.borrow().0[0].clone();
+    let Some(name) = c.0.line.borrow().0.first().cloned() else { return code.get().map_or(127, status) };
     let _front = Front(c);
     cx.until(|| (cx.leaving() || code.get().is_some()).then_some(())).await;
     match code.get() { Some(c) => status(c), None => cx.follow(vec![name, WAIT.into(), pid.to_string()]).await }
@@ -492,6 +492,8 @@ pub fn file(vm: &Vm, pid: &str, what: &str) -> Option<Vec<u8>> {
 }
 /// This process is at its end. A film is whole then, and says how it goes on in the next one (`Cx::follow`); all others end with this one.
 pub fn leaves(m: &mut Machine) {
+    // first poll anything that was just started (so a film sets `real`), then tell all `real` asides that we are leaving and poll once more
+    tick(m);
     for a in every(&m.vm) { if a.cx.0.real.get() { a.cx.0.leaving.set(true); } }
     tick(m);
 }

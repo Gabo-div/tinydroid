@@ -1,4 +1,4 @@
-//! The server of scrcpy, for tools that show the screen of a phone on a computer and touch it there (such as the device panel of T3 Code). They
+//! The server of scrcpy, for tools that show the screen of a phone on a computer and touch it there. They
 //! bring it along as a program for Android, and nobody looks into that file here: what it would say and hear is done by this one, in version 4 of its protocol, with H.264
 //! and without sound. Its streams go on when another app takes the place of this process.
 use super::sh::{Fds, Sh};
@@ -82,9 +82,11 @@ fn fit(w: i32, h: i32, max: i32) -> (i32, i32) {
 }
 /// How long the message is that begins here, as soon as that can be said. 0: nobody knows it, or nobody would wait for the end of it
 fn long(b: &[u8]) -> Option<usize> {
-    let n = |r: std::ops::Range<usize>| Some(b.get(r)?.iter().fold(0, |a, x| a << 8 | *x as usize));
-    let all = match *b.first()? { 0 => 14, 1 => 5 + n(1..5)?, 2 => 32, 3 => 21, 4 | 8 | 10 => 2, 5 | 6 | 7 | 11 | 15 | 17 => 1, 9 => 14 + n(10..14)?, 14 => 3, 16 => 2 + n(1..2)?, _ => 0 };
-    Some(if all > MOST { 0 } else { all })
+    let n = |r: std::ops::Range<usize>| Some(b.get(r)?.iter().fold(0usize, |a, x| a << 8 | *x as usize));
+    let k = *b.first()?;
+    let all = match k { 0 => 14, 1 => 5 + n(1..5)?, 2 => 32, 3 => 21, 4 | 8 | 10 => 2, 5 | 6 | 7 | 11 | 15 | 17 => 1, 9 => 14usize.saturating_add(n(10..14)?), 14 => 3, 16 => 2 + n(1..2)?, _ => 0 };
+    // type 9 (SET_CLIPBOARD) is skipped as it arrives, so it may exceed MOST
+    Some(if k != 9 && all > MOST { 0 } else { all })
 }
 
 fn casts(cx: &Cx) -> &mut Vec<Weak<Cast>> { &mut cx.vm().ext.adb.get_or_insert_with(Default::default).casts }
@@ -210,23 +212,33 @@ async fn video(cx: Cx, c: Rc<Cast>, on: Option<((i32, i32), i64)>, rx: Rc<Pipe>,
         next_process(&cx, &c, "video", [size.0 as i64, size.1 as i64, start]).await;
     }
 }
-/// Fingers and keys. They may do what `input` may (robot.rs); who touches an app that he does not develop reads on its screen why nothing happens.
+/// Fingers and keys. They go through `robot()`, as `input` does.
 async fn control(cx: Cx, c: Rc<Cast>, on: bool, rx: Rc<Pipe>, tx: Rc<Pipe>) {
     let _end = End(c.clone());
     if !on && !c.o.video { tx.write(&cx, &hello(&cx, &c.o)).await; }
     let over = || cx.leaving() || c.over.get();
     // the process of an app that has just been opened does not know yet which one it is
     while cx.vm().ext.fw.pkg.is_empty() && !over() && !rx.shut.get() { cx.sleep(10_000_000).await; }
-    // the finger that is on the screen and where, and until when it says there that nobody may do that
-    let (mut finger, mut told): (Option<(u64, f32, f32)>, u64) = (None, 0);
+    // the finger that is on the screen and where, bytes left to skip of a clipboard message, and whether we already logged that clipboard text is ignored
+    let (mut finger, mut skip, mut clip): (Option<(u64, f32, f32)>, usize, bool) = (None, 0, false);
     loop {
         let b: Vec<u8> = cx.until(|| {
             let mut q = rx.q.borrow_mut();
-            match long(q.make_contiguous()) {
-                Some(0) => { cx.vm().log(6, "scrcpy", "a message that nobody knows"); Some(vec![]) }
-                Some(n) if n <= q.len() => Some(q.drain(..n).collect()),
-                // (what has come of a message is for the next process)
-                _ => if over() || rx.shut.get() { Some(vec![]) } else { None },
+            if skip > 0 { let k = q.len().min(skip); q.drain(..k); skip -= k; if skip > 0 { return if over() || rx.shut.get() { Some(vec![]) } else { None }; } }
+            loop {
+                match long(q.make_contiguous()) {
+                    Some(0) => { cx.vm().log(6, "scrcpy", "a message that nobody knows"); return Some(vec![]); }
+                    Some(n) if q.front() == Some(&9) => {
+                        if !clip { clip = true; cx.vm().log(5, "scrcpy", "clipboard text from the computer is ignored"); }
+                        let k = q.len().min(n);
+                        q.drain(..k);
+                        skip = n - k;
+                        if skip > 0 { return if over() || rx.shut.get() { Some(vec![]) } else { None }; }
+                    }
+                    Some(n) if n <= q.len() => return Some(q.drain(..n).collect()),
+                    // (what has come of a message is for the next process)
+                    _ => return if over() || rx.shut.get() { Some(vec![]) } else { None },
+                }
             }
         }).await;
         if b.is_empty() { break; }
@@ -251,13 +263,8 @@ async fn control(cx: Cx, c: Rc<Cast>, on: bool, rx: Rc<Pipe>, tx: Rc<Pipe>) {
             };
             finger = matches!(hit.0, 0 | 2).then_some((who, hit.1, hit.2));
         }
-        match cx.m().robot() {
-            Ok(mut r) => match kind { 0 => r.board(action, i(2), i(10)), 1 => r.text(&String::from_utf8_lossy(&b[5..])), 2 => r.touch(hit.0, hit.1, hit.2), _ => r.board(action, 4, 0) },
-            Err(e) => {
-                let vm = cx.vm();
-                let now = vm.host.now();
-                if now >= told { told = now + 5_000_000_000; vm.log(5, "scrcpy", &e); crate::fw::sysui::toast(vm, &e, 5000); }
-            }
+        if let Ok(mut r) = cx.m().robot() {
+            match kind { 0 => r.board(action, i(2), i(10)), 1 => r.text(&String::from_utf8_lossy(&b[5..])), 2 => r.touch(hit.0, hit.1, hit.2), _ => r.board(action, 4, 0) }
         }
     }
     if cx.leaving() && !c.over.get() && !rx.shut.get() { return next_process(&cx, &c, "control", [0; 3]).await; }
@@ -282,9 +289,10 @@ mod tests {
             assert_eq!(long(m), Some(*n), "{m:?}");
             for k in 0..m.len() { assert!(long(&m[..k]).is_none_or(|n| n > k), "{:?}", &m[..k]); }
         }
-        // nobody waits for the end of one that there is not, or that cannot be true
+        // nobody waits for the end of one that there is not, or that cannot be true; clipboard text may be longer than MOST
         assert_eq!(long(&[99, 0, 0]), Some(0));
         assert_eq!(long(&[1, 0x7f, 0, 0, 0]), Some(0));
+        assert_eq!(long(&[9, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0x20, 0]), Some(14 + 0x2000));
     }
     /// As many pictures as the screen can have, or fewer if that is what somebody wants, and always as many bytes in a second.
     #[test]
@@ -299,7 +307,7 @@ mod tests {
     #[test]
     fn what_it_is_asked_for() {
         let p = |s: &str| parse(&s.split(' ').map(String::from).collect::<Vec<_>>());
-        // the words of T3 Code
+        // typical client options
         let (n, o) = p("4.0 scid=1a2b3c4d log_level=info audio=false tunnel_forward=true max_size=1280 max_fps=60 video_codec_options=i-frame-interval=10 clipboard_autosync=false").unwrap();
         assert_eq!((&n[..], o.max, o.video, o.control, o.dummy, o.device, o.stream, o.frame, o.due), ("scrcpy_1a2b3c4d", 1280, true, true, true, true, true, true, None));
         let (_, o) = p("4.0 scid=00000001 audio=false video=false tunnel_forward=true send_dummy_byte=false send_stream_meta=false send_frame_meta=false send_device_meta=false").unwrap();

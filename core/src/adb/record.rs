@@ -32,6 +32,11 @@ pub async fn run(sh: &Sh, a: &[String], fd: &Fds) -> i32 {
     if sh.stays && word(1) == exec::WAIT { return exec::wait(cx, word(2).parse().unwrap_or(0)).await; }
     let on = sh.stays && word(1) == GOES_ON;
     if !on && cx.0.line.borrow().0 != a {
+        if cx.leaving() {
+            let mut w = a.to_vec();
+            if let Ok(o) = parse(&a[1..]) { if let Some(x) = w.iter_mut().rev().find(|x| **x == o.file) { *x = sh.path(&o.file); } }
+            return cx.follow(w).await;
+        }
         let it = Node::Cmd(vec![], a.iter().map(|x| vec![Part::Quo(x.clone())]).collect(), vec![]);
         let (pid, _) = exec::beside(sh, &it, fd.clone()).await;
         return exec::wait(cx, pid).await;

@@ -92,7 +92,7 @@ Android Studio, Gradle, Flutter and React Native find the device as soon as `adb
 | Looking | `logcat`, `dumpsys`, `screencap`, `screenrecord`, `top`, and about a hundred Unix commands |
 | Settings | `settings`, `wm`, `svc power stayon`, `cmd uimode night yes` for the dark theme, `cmd clipboard`, `svc wifi disable` or `cmd connectivity airplane-mode enable` for apps without a network |
 | State | `snapshot` keeps [the whole device](#snapshots) as it is, and goes back to that (on Linux) |
-| On another screen | tools that bring version 4 of the server of scrcpy along, such as the device panel of T3 Code. They get up to 60 pictures a second, and send taps, keys and text. There is no sound |
+| On another screen | tools that bring version 4 of the server of scrcpy along, such as the device panel of T3 Code. They get up to 60 pictures a second, and send taps, keys and text. There is no sound, and clipboard text from the computer is not copied |
 
 `screencap`, `screenrecord` and tools that show the screen leave windows black that forbid pictures (`FLAG_SECURE`), as on a phone, and `screencap` says so in `logcat`. In the window of Tinydroid and on the page of `--serve` they are there.
 

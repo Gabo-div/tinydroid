@@ -55,7 +55,7 @@ fn came(vm: &mut Vm, parcel: Ref) -> Option<SurfRc> { let p = native_of(vm, parc
 /// just turned, and until then nothing is shown, so that nobody sees windows that have the old size.
 pub struct Screen { pub w: i32, pub h: i32, pub dpi: i32, pub fmt: Fmt, pub seq: u32, pub damage: IRect, pub owed: IRect, pub on: bool, pub held: bool, /* until when a device without a window shows nothing */ pub empty: u64, pub turn: i32, pub wait: u64, band: Vec<u8>, grab: Grab, /* the graphics card has put the last picture into the window */ straight: bool, /* what lies above the picture of the graphics card; None: not drawn since it changed */ above: Option<Rc<crate::gl::host::Above>>, /* whose picture that was */ front: Option<Weak<RefCell<Surf>>>, /* how often it was looked for what changed */ pub round: u32, /* for tests: what a host has seen so far */ proof: Option<Box<proof::Proof>>, pub films: Vec<Weak<RefCell<Film>>> }
 #[derive(Default)]
-enum Grab { #[default] No, Wanted, Done(Vec<u32>) }
+enum Grab { #[default] No, Wanted, Done(Vec<u32>, i32, i32) }
 /// Lines that are drawn at a time
 const BAND: i32 = 128;
 impl Default for Screen { fn default() -> Screen { Screen { w: 540, h: 960, dpi: 240, fmt: Fmt::Rgba, seq: 0, damage: IRect::default(), owed: IRect::default(), on: true, held: false, empty: 0, turn: 0, wait: 0, band: vec![], grab: Grab::No, straight: false, above: None, front: None, round: 0, proof: None, films: vec![] } } }
@@ -75,19 +75,22 @@ pub fn turn(vm: &mut Vm, r: i32) {
     s.damage = IRect::new(0, 0, w, h);
     if s.seq != 0 { s.wait = until; }
     // a picture that nobody has fetched yet has the old shape
-    if let Grab::Done(_) = s.grab { s.grab = Grab::Wanted; }
+    if let Grab::Done(..) = s.grab { s.grab = Grab::Wanted; }
     vm.ext.fw.anims.still();
     vm.ext.fw.stack.clear();
     vm.host.turned(w, h);
     rt_schedule(vm);
 }
-pub fn grab(vm: &mut Vm) -> Option<Vec<u32>> {
+pub fn grab(vm: &mut Vm) -> Option<(Vec<u32>, i32, i32)> {
     let s = &mut vm.ext.fw.screen;
     match std::mem::take(&mut s.grab) {
-        Grab::Done(v) => Some(v),
-        _ => { s.grab = Grab::Wanted; s.damage = IRect::new(0, 0, s.w, s.h); rt_schedule(vm); None }
+        Grab::Done(v, w, h) => Some((v, w, h)),
+        Grab::Wanted => { s.grab = Grab::Wanted; None }
+        Grab::No => { s.grab = Grab::Wanted; s.damage = IRect::new(0, 0, s.w, s.h); rt_schedule(vm); None }
     }
 }
+/// Whoever waited for a picture of the screen has given up.
+pub fn ungrab(vm: &mut Vm) { if let Grab::Wanted = vm.ext.fw.screen.grab { vm.ext.fw.screen.grab = Grab::No; } }
 /// Why a part of such a picture is black, if a window on the screen forbids pictures. Whoever sees only the picture takes it for an app that draws nothing.
 pub fn veiled(vm: &Vm) -> Option<String> {
     let s = &vm.ext.fw.screen;
@@ -304,19 +307,19 @@ pub fn compose(vm: &mut Vm) -> bool {
     let new = its.unwrap_or(new);
     // all nodes say now that they are on this picture: whoever does not show it has to remember what is missing
     let all = new.paint.iter().chain(&new.copy).fold(IRect::default(), |a, r| a.union(r));
-    if let Grab::Wanted = vm.ext.fw.screen.grab {
-        let mut p = vec![0u32; (full.w() * full.h()) as usize];
-        let open = open(&vis);
-        paint(vm, open.as_deref().unwrap_or(&vis), &full, p.as_mut_ptr() as *mut u8, full.w() as usize * 4, Fmt::Rgba);
-        for x in &mut p { *x |= 0xff00_0000; }
-        vm.ext.fw.screen.grab = Grab::Done(p);
-    }
     // no window: an app is about to come or to go. What was there before looks better than nothing, but not for ever
     if vis.iter().all(|v| v.s.borrow().ghost) {
         let now = vm.host.now();
         let s = &mut vm.ext.fw.screen;
         if s.empty == 0 { s.empty = now + 4_000_000_000; }
         if s.seq != 0 || now < s.empty { s.owed = all; return false; }
+    }
+    if let Grab::Wanted = vm.ext.fw.screen.grab {
+        let mut p = vec![0u32; (full.w() * full.h()) as usize];
+        let open = open(&vis);
+        paint(vm, open.as_deref().unwrap_or(&vis), &full, p.as_mut_ptr() as *mut u8, full.w() as usize * 4, Fmt::Rgba);
+        for x in &mut p { *x |= 0xff00_0000; }
+        vm.ext.fw.screen.grab = Grab::Done(p, full.w(), full.h());
     }
     if !vm.host.ready() { let s = &mut vm.ext.fw.screen; s.owed = all; s.held = true; return false; }
     if drawn { vm.ext.fw.screen.above = None; }
@@ -995,7 +998,7 @@ pub fn register(n: &mut Nats) {
             let at = vm.ext.fw.pulse.moment(now);
             super::anim::tick(vm, at);
             compose(vm);
-            rt_over(vm);
+            if vm.ext.fw.screen.wait == 0 { rt_over(vm); }
             if vm.ext.fw.anims.moving() { rt_schedule(vm); }
         }
         if !p.seen.is_empty() {

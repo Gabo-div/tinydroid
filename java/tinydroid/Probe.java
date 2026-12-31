@@ -152,8 +152,9 @@ final class Probe extends IInstrumentationWatcher.Stub {
         }
         public boolean setRotation(int r) { if (r == UiAutomation.ROTATION_UNFREEZE) Wm.get().thawRotation(); else Wm.get().freezeRotation(r == UiAutomation.ROTATION_FREEZE_CURRENT ? -1 : r); return true; }
         public android.graphics.Bitmap takeScreenshot(android.graphics.Rect crop, int rotation) {
-            int[] d = Sys.display(), px;
+            int[] px;
             while ((px = Sys.screen()) == null) SystemClock.sleep(4);
+            int[] d = Sys.display();
             return android.graphics.Bitmap.createBitmap(px, d[0], d[1], android.graphics.Bitmap.Config.ARGB_8888);
         }
         public void grantRuntimePermission(String pkg, String perm, int user) { change(pkg, perm, true); }

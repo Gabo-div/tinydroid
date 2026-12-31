@@ -482,8 +482,10 @@ impl Machine {
     pub fn game(&mut self, how: &str) { self.tell("Ltinydroid/Prefs;", "game(Ljava/lang/String;)V", how) }
     /// The host has to see this part of the screen again.
     pub fn expose(&mut self, r: IRect) { let s = &mut self.vm.ext.fw.screen; s.owed = s.owed.union(&r.sect(&IRect::new(0, 0, s.w, s.h))); crate::fw::view::rt_schedule(&mut self.vm); }
-    /// All pixels of the screen as 0xAABBGGRR. Asks for them the first time; they come with the next picture.
-    pub fn grab(&mut self) -> Option<Vec<u32>> { crate::fw::view::grab(&mut self.vm) }
+    /// All pixels of the screen as 0xAABBGGRR, with its width and height. Asks for them the first time; they come with the next picture.
+    pub fn grab(&mut self) -> Option<(Vec<u32>, i32, i32)> { crate::fw::view::grab(&mut self.vm) }
+    /// Stop waiting for a picture of the screen.
+    pub fn ungrab(&mut self) { crate::fw::view::ungrab(&mut self.vm); }
     /// Why a window is black there, if one is
     pub fn veiled(&self) -> Option<String> { crate::fw::view::veiled(&self.vm) }
     pub fn events(&mut self) -> Vec<Event> {

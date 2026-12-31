@@ -66,9 +66,9 @@ fn top(m: &mut Machine, run: &mut dyn FnMut(&mut Machine, u64, bool)) -> Vec<u32
     let t = crate::os::spent();
     let end = std::time::Instant::now() + std::time::Duration::from_millis(300);
     let p = loop { let p = m.grab(); if p.is_some() || std::time::Instant::now() > end { break p; } run(m, 1, false); };
-    let (w, h) = (m.vm.ext.fw.screen.w as usize, m.vm.ext.fw.screen.h as usize);
+    if p.is_none() { m.ungrab(); }
     if let Some(c) = &mut m.vm.ext.fw.pulse.cost { c.last += crate::os::spent() - t; }
-    p.map(|p| p[w * (h / 24)..w * (h / 9)].to_vec()).unwrap_or_default()
+    p.map(|(p, w, h)| { let (w, h) = (w as usize, h as usize); p[w * (h / 24)..w * (h / 9)].to_vec() }).unwrap_or_default()
 }
 /// Does the app show something else at its top now? A script that taps on whatever a feed has there knows by this whether "back" would leave the app: a photo
 /// may have gone already because somebody swiped over it.

@@ -118,9 +118,9 @@ pub async fn run(sh: &mut Sh, a: &[String], name: &str, fd: &Fds) -> Option<i32>
             let (o, r) = opts(a, "d");
             let out = match r.first() { Some(f) => match File::open(cx, &sh.path(f), 0o1101, 0o666) { Ok(f) => Io::File(Rc::new(f), Default::default(), false), Err(e) => return Some(err(format!("Error opening file: {f} ({})\n", strerror(e))).await) }, None => fd.o.clone() };
             let png = o.iter().any(|x| x.0 == 'p') || r.first().map_or(false, |f| f.ends_with(".png"));
-            let (w, h) = { let s = &cx.vm().ext.fw.screen; (s.w, s.h) };
-            if !png { let mut b = vec![]; for v in [w as u32, h as u32, 1, 1] { b.extend(v.to_le_bytes()); } let px = screen(cx).await; out.write(cx, &b).await; for y in 0..h { let r = row(&px, w, y, true); if !out.write(cx, &r).await { break; } } return Some(0); }
-            picture(cx, w, h, &out).await
+            let Some((px, w, h)) = screen(cx).await else { return Some(err("screencap: nothing drawn yet\n".into()).await); };
+            if !png { let mut b = vec![]; for v in [w as u32, h as u32, 1, 1] { b.extend(v.to_le_bytes()); } out.write(cx, &b).await; for y in 0..h { let r = row(&px, w, y, true); if !out.write(cx, &r).await { break; } } return Some(0); }
+            picture(cx, &px, w, h, &out).await
         }
         "input" => input(cx, a, fd).await,
         "app_process" => scrcpy::server(sh, a, fd).await,
@@ -248,26 +248,28 @@ pub async fn run(sh: &mut Sh, a: &[String], name: &str, fd: &Fds) -> Option<i32>
         _ => return None,
     })
 }
-/// All of the screen, as soon as there is a picture of it
-async fn screen(cx: &Cx) -> Vec<u32> {
+/// All of the screen, as soon as there is a picture of it. None: nothing was drawn in time, or the process is leaving.
+async fn screen(cx: &Cx) -> Option<(Vec<u32>, i32, i32)> {
+    struct End<'a>(&'a Cx);
+    impl Drop for End<'_> { fn drop(&mut self) { crate::fw::view::ungrab(self.0.vm()); } }
+    let _end = End(cx);
     let end = cx.vm().host.now() + 3_000_000_000;
     loop {
         if let Some(p) = crate::fw::view::grab(cx.vm()) {
             // (not on the error output: with exec-out that would get into the picture)
             if let Some(s) = crate::fw::view::veiled(cx.vm()) { cx.vm().log(5, "screencap", &s); }
-            return p;
+            return Some(p);
         }
-        if cx.vm().host.now() > end { let s = &cx.vm().ext.fw.screen; return vec![0xff00_0000; (s.w * s.h) as usize]; }
+        if cx.leaving() || cx.vm().host.now() > end { return None; }
         cx.sleep(4_000_000).await;
     }
 }
 /// One line of it
 fn row(px: &[u32], w: i32, y: i32, alpha: bool) -> Vec<u8> { let mut v = Vec::with_capacity(w as usize * 4); for p in &px[(y * w) as usize..][..w as usize] { let p = p.to_le_bytes(); v.extend(&p[..3]); if alpha { v.push(255); } } v }
 /// The screen as PNG, made while it is sent.
-async fn picture(cx: &Cx, w: i32, h: i32, out: &Io) -> i32 {
+async fn picture(cx: &Cx, px: &[u32], w: i32, h: i32, out: &Io) -> i32 {
     use miniz_oxide::deflate::{core::{create_comp_flags_from_zip_params, CompressorOxide}, stream::deflate};
     use miniz_oxide::MZFlush;
-    let px = screen(cx).await;
     fn crc(c: u32, b: &[u8]) -> u32 { let mut c = !c; for x in b { c ^= *x as u32; for _ in 0..8 { c = c >> 1 ^ if c & 1 != 0 { 0xedb8_8320 } else { 0 }; } } !c }
     let chunk = |k: &[u8; 4], d: &[u8]| { let mut v = (d.len() as u32).to_be_bytes().to_vec(); v.extend(k); v.extend(d); let c = crc(0, &v[4..]); v.extend(c.to_be_bytes()); v };
     let mut head = b"\x89PNG\r\n\x1a\n".to_vec();
@@ -298,12 +300,11 @@ async fn picture(cx: &Cx, w: i32, h: i32, out: &Io) -> i32 {
     0
 }
 pub async fn framebuffer(cx: Cx, tx: Rc<Pipe>) {
-    let (w, h) = { let s = &cx.vm().ext.fw.screen; (s.w, s.h) };
+    let Some((px, w, h)) = screen(&cx).await else { return };
     let mut b = vec![];
     // version, bits, colour space, size, width, height, then offset and length of red, blue, green, alpha
     for v in [2u32, 32, 0, (w * h * 4) as u32, w as u32, h as u32, 0, 8, 16, 8, 8, 8, 24, 8] { b.extend(v.to_le_bytes()); }
     tx.write(&cx, &b).await;
-    let px = screen(&cx).await;
     for y in 0..h { if !tx.write(&cx, &row(&px, w, y, true)).await { return; } }
 }
 async fn meminfo(cx: &Cx, fd: &Fds) -> i32 {

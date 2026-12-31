@@ -364,7 +364,7 @@ pub fn register(n: &mut Nats) {
     n.class("Ltinydroid/Sys;");
     n.n("implement", implement);
     n.n("id", |vm, a| { let w = vm.str_get(a.r(0)); let s = id(vm, &w); Ok(vm.str_new(&s) as u64) });
-    n.n("screen", |vm, _| match super::view::grab(vm) { Some(p) => { let v: Vec<i32> = p.iter().map(|c| (c & 0xff00_ff00 | (c & 0xff) << 16 | c >> 16 & 0xff) as i32).collect(); Ok(vm.arr_ints(&v) as u64) } None => Ok(0) });
+    n.n("screen", |vm, _| match super::view::grab(vm) { Some((p, _, _)) => { let v: Vec<i32> = p.iter().map(|c| (c & 0xff00_ff00 | (c & 0xff) << 16 | c >> 16 & 0xff) as i32).collect(); Ok(vm.arr_ints(&v) as u64) } None => Ok(0) });
     n.n("caller", |vm, a| { let t = vm.t().id; let l = &mut vm.ext.fw.callers; l.retain(|x| x.0 != t); if a.i(0) != 0 { l.push((t, a.i(0))); } Ok(0) });
     n.n("memory", |vm, _| { let (r, p) = vm.host.rss_kb(); let p = match vm.host.shown() { (0, _) => p, own => own.0 }; Ok(vm.arr_longs(&[r as i64, p as i64, (vm.heap.used_bytes() >> 10) as i64, vm.nloaded as i64]) as u64) });
     // a parcel that goes to a file: its live objects are taken out, each leaves its place in the list there
@@ -417,7 +417,7 @@ pub fn register(n: &mut Nats) {
             // (whoever wants to know whether there is a network looks at this property)
             "net" => { let on = vm.host.net_turn(v == "1"); set_prop(vm, "tinydroid.net", if on { "true" } else { "false" }); super::sysui::damage_bar(vm); }
             // the windows have their new size: show them
-            "seen" => { let w = &mut vm.ext.fw.screen.wait; *w = (*w).min(1); }
+            "seen" => { let w = &mut vm.ext.fw.screen.wait; if *w != 0 { *w = 1; super::view::rt_schedule(vm); } }
             _ => vm.ext.fw.cmds.push(s.clone()),
         }
         Ok(0)

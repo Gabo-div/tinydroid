@@ -855,8 +855,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
             "shot" => {
                 let end = std::time::Instant::now() + std::time::Duration::from_secs(1);
                 let px = loop { let p = m.grab(); if p.is_some() || std::time::Instant::now() > end { break p; } run_for(&mut m, 1, false); };
-                let (sw, sh) = (m.size().0 as usize, m.size().1 as usize);
-                let px = match px { Some(p) => p, None => { println!("nothing drawn yet"); continue; } };
+                let (px, sw, sh) = match px { Some((p, w, h)) => (p, w as usize, h as usize), None => { m.ungrab(); println!("nothing drawn yet"); continue; } };
                 let d = tinydroid_core::gfx::image::encode_png(sw, sh, false, &|x, y| px[y * sw + x]);
                 std::fs::write(w[1], d).map_err(|e| e.to_string())?;
                 println!("{:7.3} saved {}", t0.elapsed().as_secs_f64(), w[1]);

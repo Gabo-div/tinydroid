@@ -7,11 +7,11 @@ use std::os::fd::AsRawFd;
 use std::os::unix::fs::{symlink, PermissionsExt};
 use std::path::Path;
 use std::sync::Mutex;
-/// The one wish that `ask` has just let through for adb, so an app cannot slip its own through `Sys.host`
-static ALLOWED: Mutex<Option<String>> = Mutex::new(None);
 
 /// For the next process: "save <name>" or "load <name>"
 const WISH: &str = "TINYDROID_SNAPSHOT";
+/// The one wish that `ask` has just let through for adb, so an app cannot slip its own through `Sys.host`
+static ALLOWED: Mutex<Option<String>> = Mutex::new(None);
 /// What has come of it, for whoever waits for that
 static SAID: Mutex<Option<Result<String, String>>> = Mutex::new(None);
 /// What a state is made of
@@ -47,10 +47,15 @@ pub fn ask(data: &str, a: &[&str]) -> Result<Option<String>, String> {
             clear(&old)?;
             Ok(Some(String::new()))
         }
-        ["save" | "load", n] => match mounted(&fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(), &fs::canonicalize(d).unwrap_or(d.into())) {
-            Some(p) => Err(format!("{p} is mounted there from somewhere else, and cannot be a part of a state")),
-            None => { *ALLOWED.lock().unwrap() = Some(format!("{} {n}", a[0])); Ok(None) }
-        },
+        ["save" | "load", n] => {
+            if let Some(k) = PARTS.iter().find(|k| fs::symlink_metadata(d.join(k)).is_ok_and(|m| m.file_type().is_symlink())) {
+                return Err(format!("{k} is a link to somewhere else, and cannot be a part of a state"));
+            }
+            match mounted(&fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(), &fs::canonicalize(d).unwrap_or(d.into())) {
+                Some(p) => Err(format!("{p} is mounted there from somewhere else, and cannot be a part of a state")),
+                None => { *ALLOWED.lock().unwrap() = Some(format!("{} {n}", a[0])); Ok(None) }
+            }
+        }
         _ => Err("usage: snapshot save NAME, load NAME, delete NAME or list".into()),
     }
 }
@@ -68,15 +73,15 @@ pub fn turn(data: &str) -> bool {
     let d = Path::new(data);
     let wish = std::env::var(WISH).unwrap_or_default();
     std::env::remove_var(WISH);
-    if let Err(e) = settle(d) { eprintln!("snapshot: {e}"); }
-    let Some((what, name)) = wish.split_once(' ').filter(|(w, n)| matches!(*w, "save" | "load") && good(n)) else { return false };
+    let settled = match settle(d) { Ok(s) => s, Err(e) => { eprintln!("snapshot: {e}"); false } };
+    let Some((what, name)) = wish.split_once(' ').filter(|(w, n)| matches!(*w, "save" | "load") && good(n)) else { return settled };
     // programs of the app before this end now, and may still write
     for _ in 0..100 { if unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } < 0 { break; } std::thread::sleep(std::time::Duration::from_millis(20)); }
     let r = if what == "save" { save(d, name) } else { load(d, name) };
     eprintln!("snapshot: {}", r.as_ref().unwrap_or_else(|e| e));
     let new = what == "load" && r.is_ok();
     *SAID.lock().unwrap() = Some(r);
-    new
+    settled || new
 }
 
 /// Something in the state that is only mounted there. It belongs to somebody else, who does not want it to be replaced or deleted.
@@ -94,6 +99,7 @@ fn alone(p: &Path, wait: bool) -> Result<File, String> {
 }
 /// Everything goes, whatever an app has done to the modes of its folders.
 fn clear(p: &Path) -> Result<(), String> {
+    super::watch::turn();
     let m = match fs::symlink_metadata(p) { Err(e) if e.kind() == ErrorKind::NotFound => return Ok(()), r => at(p, r)? };
     if !m.is_dir() { return at(p, fs::remove_file(p)); }
     let _ = fs::set_permissions(p, Permissions::from_mode(0o700));
@@ -103,7 +109,15 @@ fn clear(p: &Path) -> Result<(), String> {
 }
 /// Times and modes as they are there. Times first, because an app may let nobody open its folder.
 fn like(p: &Path, q: &Path) -> io::Result<()> { let m = fs::metadata(p)?; File::open(q)?.set_modified(m.modified()?)?; fs::set_permissions(q, m.permissions()) }
-fn file(p: &Path, q: &Path) -> io::Result<()> { disk::wrote(&q.to_string_lossy(), fs::copy(p, q)? as usize, false); like(p, q) }
+fn file(p: &Path, q: &Path) -> io::Result<()> {
+    let mode = fs::metadata(p)?.permissions().mode();
+    let shut = mode & 0o400 == 0;
+    if shut { fs::set_permissions(p, Permissions::from_mode(mode | 0o400))?; }
+    let r = fs::copy(p, q);
+    if shut { let _ = fs::set_permissions(p, Permissions::from_mode(mode)); }
+    disk::wrote(&q.to_string_lossy(), r? as usize, false);
+    like(p, q)
+}
 /// A folder with all that is in it, which the device calls `name`. `mine`: only what stays with the device, and that needs no second copy.
 fn copy(from: &Path, to: &Path, name: &str, mine: bool) -> Result<(), String> {
     at(to, fs::create_dir_all(to))?;
@@ -132,9 +146,18 @@ fn save(d: &Path, name: &str) -> Result<String, String> {
     if r.is_err() { let _ = clear(&new); }
     r?;
     clear(&old)?;
-    if to.exists() { at(&to, fs::rename(&to, &old))?; }
+    if to.exists() {
+        // swap in one step where Linux supports it, so a stop between two renames cannot lose the name
+        let c = |p: &Path| std::ffi::CString::new(p.as_os_str().as_encoded_bytes()).ok();
+        let swapped = c(&new).zip(c(&to)).is_some_and(|(a, b)| unsafe { libc::syscall(libc::SYS_renameat2, libc::AT_FDCWD, a.as_ptr(), libc::AT_FDCWD, b.as_ptr(), libc::RENAME_EXCHANGE) == 0 });
+        if swapped {
+            if let Err(e) = clear(&new) { eprintln!("snapshot: {e}"); }
+            return Ok(format!("saved {name}, {:.1} MB", (disk::disk() - was) as f64 / 1048576.));
+        }
+        at(&to, fs::rename(&to, &old))?;
+    }
     at(&to, fs::rename(&new, &to))?;
-    clear(&old)?;
+    if let Err(e) = clear(&old) { eprintln!("snapshot: {e}"); }
     Ok(format!("saved {name}, {:.1} MB", (disk::disk() - was) as f64 / 1048576.))
 }
 fn load(d: &Path, name: &str) -> Result<String, String> {
@@ -145,14 +168,33 @@ fn load(d: &Path, name: &str) -> Result<String, String> {
         .and_then(|_| PARTS.iter().try_for_each(|k| copy(&from.join(k), &new.join(k), k, false)))
         .and_then(|_| { let [state, mine] = [&new, d].map(|p| disk::text(p.join(prefs)).unwrap_or_default()); let s = settings(&state, &mine); if s == state { Ok(()) } else { at(&new, fs::write(new.join(prefs), s)) } })
         .and_then(|_| written(&new)).and_then(|_| at(&new, fs::rename(&new, d.join(".next"))));
-    if r.is_err() { let _ = clear(&new); }
-    r.and_then(|_| settle(d)).map(|_| format!("loaded {name}"))
+    if r.is_err() { let _ = clear(&new); return Err(r.unwrap_err()); }
+    if let Err(e) = settle(d) {
+        rollback(d);
+        return Err(e);
+    }
+    Ok(format!("loaded {name}"))
 }
-/// A state that is ready takes the place of the one before. Whoever was interrupted there goes on the next time that the device begins.
-fn settle(d: &Path) -> Result<(), String> {
+/// Put the device back as it was when `settle` could not finish inside `load`, so a later process does not carry it out silently.
+fn rollback(d: &Path) {
+    let [next, old] = [".next", ".before"].map(|n| d.join(n));
+    for k in PARTS {
+        let was = old.join(k);
+        if was.exists() {
+            let to = d.join(k);
+            if to.exists() { let _ = fs::rename(&to, next.join(k)).or_else(|_| clear(&to).map_err(|_| io::Error::other(""))); }
+            let _ = fs::rename(&was, &to);
+        }
+    }
+    let _ = clear(&next);
+    let _ = clear(&old);
+}
+/// A state that is ready takes the place of the one before. Whoever was interrupted there goes on the next time that the device begins. Returns whether a state was settled.
+fn settle(d: &Path) -> Result<bool, String> {
     let [new, next, old] = [".new", ".next", ".before"].map(|n| d.join(n));
     clear(&new)?;
-    if next.exists() {
+    let had = next.exists();
+    if had {
         // the caches in memory belong to the state before: this number leads to them (`memory` in fs.rs)
         let _ = fs::remove_file(d.join(".ram"));
         at(&old, fs::create_dir_all(&old))?;
@@ -162,8 +204,9 @@ fn settle(d: &Path) -> Result<(), String> {
             at(&to, fs::rename(next.join(k), &to))?;
         }
     }
-    clear(&next)?;
-    clear(&old)
+    if let Err(e) = clear(&next) { eprintln!("snapshot: {e}"); }
+    if let Err(e) = clear(&old) { eprintln!("snapshot: {e}"); }
+    Ok(had)
 }
 
 #[cfg(test)]
@@ -297,6 +340,33 @@ mod tests {
         assert!(later("snapshot save c"));
         assert!(!later("snapshot save c"));
         std::env::remove_var(WISH);
+    }
+    #[test]
+    fn unreadable_and_linked_and_failed_settle() {
+        let d = Device::new("edge");
+        d.put("data/user/0/a/files/secret", "hidden");
+        let p = d.0.join("data/user/0/a/files/secret");
+        fs::set_permissions(&p, Permissions::from_mode(0o000)).unwrap();
+        save(&d.0, "locked").unwrap();
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0);
+        fs::remove_file(&p).unwrap();
+        load(&d.0, "locked").unwrap();
+        assert_eq!(fs::metadata(&p).unwrap().permissions().mode() & 0o777, 0);
+        fs::set_permissions(&p, Permissions::from_mode(0o600)).unwrap();
+        assert_eq!(fs::read_to_string(&p).unwrap(), "hidden");
+        // failed settle inside load rolls back and deletes .next
+        d.put("data/user/0/a/files/note", "current");
+        let was = d.all();
+        fs::write(d.0.join(".before"), "in the way").unwrap();
+        assert!(load(&d.0, "locked").is_err());
+        assert!(!d.0.join(".next").exists());
+        assert_eq!(d.all(), was);
+        // symlinked storage is refused
+        let alt = d.0.join("elsewhere");
+        fs::rename(d.0.join("storage"), &alt).unwrap();
+        symlink(&alt, d.0.join("storage")).unwrap();
+        assert!(d.ask("save linked").unwrap_err().contains("link"));
+        assert!(d.ask("load locked").unwrap_err().contains("link"));
     }
     #[test]
     fn what_is_mounted() {

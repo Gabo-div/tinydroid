@@ -354,6 +354,8 @@ pub trait Host {
     fn web_said(&mut self) -> Option<(u32, String)> { None }
     /// Private memory of its processes in KiB
     fn web_kb(&self) -> u64 { 0 }
+    /// `snapshot` in the shell: states of the whole device that have a name. None: this process has to make way first, and the next one says what has come of it.
+    fn snapshot(&mut self, _a: &[&str]) -> Result<Option<String>, String> { Err("only on Linux".into()) }
     /// A program that is not a part of this process (see `adb::exec`)
     fn launch(&mut self, _p: &Program) -> Result<Box<dyn Prog>, i32> { Err(13) }
     // network: no network unless the platform offers one

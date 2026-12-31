@@ -61,6 +61,11 @@ final class Adb {
             case "clipboard": return clipboard(a);
             case "content": Sys.caller(android.os.Process.SHELL_UID); try { return content(a); } finally { Sys.caller(0); }
             case "uiautomator": return look(a);
+            case "snapshot":
+                if (Probe.now != null) return fail("snapshot: tests are running");
+                if (Atm.get().going()) return fail("snapshot: another app is about to open");
+                Atm.get().leave(String.join(" ", a));
+                return 0;
             case "kill": android.os.Process.sendSignal(Integer.parseInt(a[1]), Integer.parseInt(a[2])); return 0;
             default: return fail(a[0] + ": not in Tinydroid");
         }

@@ -9,6 +9,7 @@ pub mod one;
 pub mod page;
 #[cfg(target_os = "linux")]
 pub mod screen;
+pub mod snapshot;
 pub mod sock;
 #[cfg(target_os = "linux")]
 mod sound;

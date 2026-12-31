@@ -11,6 +11,7 @@
 - [Game mode and graphics](#game-mode-and-graphics)
 - [Web pages in apps](#web-pages-in-apps)
 - [Files, disk and memory](#files-disk-and-memory)
+- [Snapshots](#snapshots)
 - [More than one device](#more-than-one-device)
 - [What Tinydroid does not do, and why](#what-tinydroid-does-not-do-and-why)
 - [When something goes wrong](#when-something-goes-wrong)
@@ -90,6 +91,7 @@ Android Studio, Gradle, Flutter and React Native find the device as soon as `adb
 | Ports | `forward` and `reverse`. As in the official emulator, an app reaches the computer as `10.0.2.2`, and a name server that runs on the computer itself as `10.0.2.3` |
 | Looking | `logcat`, `dumpsys`, `screencap`, `screenrecord`, `top`, and about a hundred Unix commands |
 | Settings | `settings`, `wm`, `svc power stayon`, `cmd uimode night yes` for the dark theme, `cmd clipboard`, `svc wifi disable` or `cmd connectivity airplane-mode enable` for apps without a network |
+| State | `snapshot` keeps [the whole device](#snapshots) as it is, and goes back to that (on Linux) |
 | On another screen | tools that bring version 4 of the server of scrcpy along, such as the device panel of T3 Code. They get the picture, and send taps, keys and text. There is no sound |
 
 `screencap`, `screenrecord` and tools that show the screen leave windows black that forbid pictures (`FLAG_SECURE`), as on a phone, and `screencap` says so in `logcat`. In the window of Tinydroid and on the page of `--serve` they are there.
@@ -202,6 +204,22 @@ Caches of apps stay in memory and are not written to the disk. Everything else i
 
 An app that needs more than its budget of memory gets it. It is only asked to give back caches, as on a phone that is short of memory.
 
+## Snapshots
+
+On Linux the whole device can go back to how it was, with its apps, accounts, settings and files:
+
+    adb shell snapshot save signed-in      # keep how it is now, under this name
+    adb shell snapshot load signed-in      # go back to that
+    adb shell snapshot list
+    adb shell snapshot delete signed-in
+
+- The app in front is put away first, as with the Home key, so it can still write down what it has only in memory. Then the home screen is there. `adb` and the page stay connected. What stands behind `save` or `load` in the same `adb shell "..."` is not done any more.
+- `load` deletes what has come since then and is not in another snapshot. The device behaves as if you had just switched it on. If something goes wrong, for example because the disk is full, it stays as it was.
+- A snapshot has no caches of apps in it. The number by which apps tell this device from others (`ANDROID_ID`) and your choice about statistics are not in it either: they stay with the device.
+- It is a copy. It takes as much room as the apps and their data, and a few seconds for some hundred megabytes, in which the device does nothing else. Whoever can read it can read what you have signed in to.
+- Snapshots lie in `storage/snapshots`. Devices can share this folder, by a link or by a mount in their containers, and one of them can load what another one has saved. That is how to copy a device.
+- A folder from elsewhere that is mounted among the files of the device cannot be a part of a snapshot. Tinydroid says so and does nothing.
+
 ## More than one device
 
 Each device needs a folder for its data and, if they are used in that way, ports of its own:
@@ -209,6 +227,7 @@ Each device needs a folder for its data and, if they are used in that way, ports
     ./tinydroid --serve 8080 --adb 5555 --net --data one --name One
     ./tinydroid --serve 8081 --adb 5557 --net --data two --name Two
 
+- To begin the second one as a copy of the first one, use a [snapshot](#snapshots).
 - With `--name` you can tell them apart. Apps, `adb devices -l`, tools that list devices and the title of the window or page say "Tinydroid One" and "Tinydroid Two".
 - On Linux a folder has one device at a time, also when containers share it. A second start with the same one says which process has it, and ends with code 3.
 - A device runs in a container or a virtual machine like anywhere else. Its ports are open to that container or machine only, so in Docker they need `--network host`.

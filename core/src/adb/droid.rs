@@ -206,6 +206,14 @@ pub async fn run(sh: &mut Sh, a: &[String], name: &str, fd: &Fds) -> Option<i32>
             let so = crate::hands::report(cx.vm()).map_or(String::new(), |s| format!("In this app: {s}\n"));
             say(format!("Processor cores for apps: {}\n{so}{}", if one { "one" } else { "automatic, up to four while there is much to compute" }, if v.is_empty() { "" } else { "The new choice is for the next app that opens\n" })).await
         }
+        "snapshot" => {
+            let r = cx.vm().host.snapshot(&a[1..].iter().map(|x| x.as_str()).collect::<Vec<_>>());
+            match r {
+                Ok(Some(t)) => say(t).await,
+                Ok(None) => { let (c, _, e) = cx.java(&[&["snapshot".to_string()], &a[1..]].concat()).await; if c != 0 { err(e).await } else { cx.follow(vec!["snapshot".into(), "done".into()]).await } }
+                Err(e) => err(format!("snapshot: {e}\n")).await,
+            }
+        }
         "rotate" => { let v = arg(1); if !matches!(v, "" | "0" | "1" | "2" | "3") { return Some(err(format!("usage: {name} [0|1|2|3]\n")).await); } cx.m().turn(v); 0 }
         "rate" => {
             // how even: the times between pictures
@@ -221,7 +229,7 @@ pub async fn run(sh: &mut Sh, a: &[String], name: &str, fd: &Fds) -> Option<i32>
         HELP => {
             let l = [("fps", "[30|60|90|120|dynamic]", "frames per second; without a number: what is chosen now"), ("rate", "[SECONDS]", "count the frames that are shown, and how even the time between them is"), ("game", "[on|off|auto]", "game mode: smooth, and RAM has no limit"),
                 ("gl", "[auto|gpu|cpu]", "what draws OpenGL: the graphics card or the processor"), ("cores", "[auto|1]", "how many processor cores apps may use"), ("web", "[auto|always|off]", "when web pages may start the browser of this computer"),
-                ("rotate", "[0|1|2|3]", "turn the screen, if the app wants that"), ("dumpsys", "meminfo", "what RAM is used for"), ("dumpsys", "diskstats", "how much was written to the disk since Tinydroid was opened"), ("top", "-n 1", "the threads that work most")];
+                ("rotate", "[0|1|2|3]", "turn the screen, if the app wants that"), ("snapshot", "save|load|delete NAME", "states of the whole device: keep this one, go back to one; list says which there are (Linux)"), ("dumpsys", "meminfo", "what RAM is used for"), ("dumpsys", "diskstats", "how much was written to the disk since Tinydroid was opened"), ("top", "-n 1", "the threads that work most")];
             let l: String = l.iter().map(|(c, a, t)| format!("  {:<28} {t}\n", format!("{c} {a}"))).collect();
             say(format!("This is Android's shell, the same as adb shell. What Tinydroid adds:\n{l}Others: pm list packages, am start -n PACKAGE/.ACTIVITY, input tap X Y, screencap -p /sdcard/a.png, logcat -d, ls /sdcard\n")).await
         }

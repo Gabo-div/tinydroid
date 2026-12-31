@@ -100,6 +100,8 @@ impl Host for H {
     fn rss_kb(&self) -> (u64, u64) { let m = os::usage(); (m.0, m.1) }
     fn shown(&self) -> (u64, u64) { os::shown() }
     fn written(&self) -> (u64, u64) { (os::written(), disk::ram()) }
+    #[cfg(unix)]
+    fn snapshot(&mut self, a: &[&str]) -> Result<Option<String>, String> { os::snapshot::ask(&self.data, a) }
     fn launch(&mut self, p: &tinydroid_core::vm::Program) -> Result<Box<dyn tinydroid_core::vm::Prog>, i32> { prog::start(p, self.net.on) }
     fn resolve(&mut self, h: &str) -> Result<Vec<Vec<u8>>, i32> { self.net.resolve(h) }
     fn servers(&mut self) -> String { self.net.servers() }
@@ -439,6 +441,9 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
         if !std::env::args().any(|a| a == "--size" || a == "--tv") { let (w, h, dpi) = s.fit(); (o.cfg.w, o.cfg.h) = (w, h); if !std::env::args().any(|a| a == "--dpi") { o.cfg.dpi = dpi; } }
         s.begin(*new, o.cfg.w, o.cfg.h, &o.data);
     }
+    // (with another state it is as if it had been switched on just now, and what was to open may not be there)
+    #[cfg(unix)]
+    if !o.program && os::snapshot::turn(&o.data) { o.age = 0.; o.open = Some(String::new()); }
     // (a program, or another app of the same device, comes later than that)
     if o.age == 0. && !o.program { old::adopt(&o.data); }
     // language, time zone and clock are those of this computer, unless somebody has chosen others for the device or just for this time
@@ -570,7 +575,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
                 if let Event::Other(s) = &e { if s.starts_with("spots ") { *spots.borrow_mut() = s.clone(); continue; } }
                 println!("{:7.3} {:?}", t0.elapsed().as_secs_f64(), e);
                 if let Event::Drawn(n) = &e { fell(m, None); drawn.borrow_mut().push_str(n); if first.get().1 == 0 { first.set((m.vm.host.now(), os::spent())); } }
-                let to = match e { Event::Home => String::new(), Event::Open(x) => x, Event::Crash(_) => { tally::crashed(m, false); continue; } _ => continue };
+                let to = match e { Event::Home => String::new(), Event::Open(x) => x, #[cfg(unix)] Event::Other(s) if os::snapshot::later(&s) => String::new(), Event::Crash(_) => { tally::crashed(m, false); continue; } _ => continue };
                 // one app at a time: the next one gets a process without any past
                 let left = end.saturating_sub(m.vm.host.now()) / 1_000_000;
                 let rest = std::iter::once(format!("wait {left}")).chain(cmds[at.get() + 1..].iter().cloned()).collect::<Vec<_>>().join("; ");
@@ -600,7 +605,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
             one::look(&mut m);
             for e in m.events() {
                 if close.is_some() && matches!(e, Event::Home) { return done(&mut m); }
-                let to = match e { Event::Home => String::new(), Event::Open(x) => x, Event::Keyboard(b) => { w.borrow_mut().tell(&format!("keyboard {}", b as i32)); continue; } Event::Crash(s) => { eprintln!("crash: {s}"); fell(&mut m, Some((&guest, &s))); continue; } Event::Drawn(_) => { fell(&mut m, None); continue; } Event::Other(s) if ["fps ", "typing ", "full ", "caret "].iter().any(|k| s.starts_with(k)) || s.starts_with("url http") || s.starts_with("language ") => { w.borrow_mut().tell(&s); continue; } Event::Other(s) if s.starts_with("reveal ") => { if let Some(p) = outside(&o.data, &o.share, &s[7..]) { println!("{p}"); if o.screen { w.borrow_mut().tell(&format!("reveal {p}")); } } continue; } Event::Other(s) if s == "pick" => { if w.borrow_mut().pick() { continue; } let t = tr!("Put the .apk file into {0}/data/app", o.data); tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 5000); continue; } _ => continue };
+                let to = match e { Event::Home => String::new(), Event::Open(x) => x, #[cfg(unix)] Event::Other(s) if os::snapshot::later(&s) => String::new(), Event::Keyboard(b) => { w.borrow_mut().tell(&format!("keyboard {}", b as i32)); continue; } Event::Crash(s) => { eprintln!("crash: {s}"); fell(&mut m, Some((&guest, &s))); continue; } Event::Drawn(_) => { fell(&mut m, None); continue; } Event::Other(s) if ["fps ", "typing ", "full ", "caret "].iter().any(|k| s.starts_with(k)) || s.starts_with("url http") || s.starts_with("language ") => { w.borrow_mut().tell(&s); continue; } Event::Other(s) if s.starts_with("reveal ") => { if let Some(p) = outside(&o.data, &o.share, &s[7..]) { println!("{p}"); if o.screen { w.borrow_mut().tell(&format!("reveal {p}")); } } continue; } Event::Other(s) if s == "pick" => { if w.borrow_mut().pick() { continue; } let t = tr!("Put the .apk file into {0}/data/app", o.data); tinydroid_core::fw::sysui::toast(&mut m.vm, &t, 5000); continue; } _ => continue };
                 become_(&to, "", t0.elapsed().as_secs_f64(), Some(&*w), &mut m, &mut adb, &mut talk);
             }
             if m.vm.exit_code.is_some() && close.is_some() { return done(&mut m); }

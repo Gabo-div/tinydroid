@@ -356,6 +356,8 @@ A feed of videos writes hundreds of megabytes an hour into its cache, looks at t
 - On Windows such files are marked as temporary and written through a mapping that is kept (`win/keep.rs`), so they stay in the memory of the system. The limits are the same.
 - `fsync` calls are collected. Linux is asked to write 10 seconds later at the latest, Windows does so by itself within a few seconds. A process that is killed loses nothing (`tests/kill.sh`); a power failure can lose what was written in that time. `--safe-writes`, or turning off "Cache in RAM" in the settings, writes at every `fsync`.
 
+A snapshot is a copy of `data` and `storage` in the folder `snapshots` beside them (`host/src/unix/snapshot.rs`). Nobody in the device can see that folder, because it has the files of all apps in it. Snapshots are made and loaded by a process that has just begun, before it opens any file: the command goes over to the next process as the name of the next app does, and that one answers it. To load one, it is copied beside the present state first. Then the two change places by renaming, and a process that was interrupted there goes on with that at its next start. What is the device's own stays where it is: its number (`seed`), what it has counted (`tally`), and what it learns again by itself (`data/cache`, `warm`, `places` and `code-` in `data/system`).
+
 ## Web pages
 
 There is no web engine in Tinydroid. A WebView is shown by the Chrome or Chromium that is on the computer, without a window and with a folder of its own for each app. It runs as a separate process with its protections intact. The status bar gives its memory separately.

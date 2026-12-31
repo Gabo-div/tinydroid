@@ -112,13 +112,14 @@ impl Path {
         if cw { self.line_to(r.r, r.t); self.line_to(r.r, r.b); self.line_to(r.l, r.b); } else { self.line_to(r.l, r.b); self.line_to(r.r, r.b); self.line_to(r.r, r.t); }
         self.close();
     }
-    /// Corner radii: tl, tr, br, bl as (x, y). It begins on the left and goes along that edge first, up or down.
+    /// Corner radii: tl, tr, br, bl as (x, y); one that is not round both across and down is not round at all. It begins on the left and goes along that edge first, up or down.
     pub fn rrect(&mut self, r: &Rect, rad: &[(f32, f32); 4], cw: bool) {
-        let mut q = *rad;
+        let r = &Rect::new(r.l.min(r.r), r.t.min(r.b), r.l.max(r.r), r.t.max(r.b));
+        let mut q = rad.map(|c| if c.0 > 0. && c.1 > 0. { c } else { (0., 0.) });
         let (w, h) = (r.w(), r.h());
         let mut s: f32 = 1.;
         for (a, b, l) in [(q[0].0, q[1].0, w), (q[3].0, q[2].0, w), (q[0].1, q[3].1, h), (q[1].1, q[2].1, h)] { if a + b > l && a + b > 0. { s = s.min(l / (a + b)); } }
-        for c in q.iter_mut() { *c = (c.0.max(0.) * s, c.1.max(0.) * s); }
+        for c in q.iter_mut() { *c = (c.0 * s, c.1 * s); }
         let (k, top) = (1. - ROUND, r.t + q[0].1);
         let mut p = Path { v: Vec::with_capacity(12), p: Vec::with_capacity(20), ..Default::default() };
         // the other way around it is turned round at the end, so that edge comes last here
@@ -560,6 +561,23 @@ mod tests {
         for cw in [true, false] {
             assert_eq!(begin(&|p| p.oval(&r, cw)), (110., 50., cw));
             for (k, above, below) in [(8., 28., 72.), (0., 20., 80.), (30., 50., 50.)] { assert_eq!(begin(&|p| p.rrect(&r, &[(k, k); 4], cw)), (10., if cw { below } else { above }, !cw), "{k}"); }
+        }
+    }
+    /// A corner is only round if it is that both across and down, as Skia has it: React Native takes the width of a border away from each of the two by itself, and nothing may be left of one of them. The edges
+    /// of a box may be given the wrong way round.
+    #[test]
+    fn corners_that_are_not_round() {
+        let r = Rect::new(10., 20., 110., 80.);
+        let make = |r: &Rect, q: [(f32, f32); 4], cw: bool| { let mut p = Path::default(); p.rrect(r, &q, cw); p };
+        let (k, zero) = ((8., 8.), (0., 0.));
+        for cw in [true, false] {
+            for i in 0..4 { for flat in [(0., 8.), (8., 0.), (-3., 8.), (f32::NAN, 8.)] {
+                let (mut q, mut want) = ([k; 4], [k; 4]);
+                (q[i], want[i]) = (flat, zero);
+                let (p, w) = (make(&r, q, cw), make(&r, want, cw));
+                assert!(p.v == w.v && p.p == w.p, "corner {i} {flat:?} {cw}");
+            } }
+            for turned in [Rect::new(110., 20., 10., 80.), Rect::new(10., 80., 110., 20.), Rect::new(110., 80., 10., 20.)] { let (p, w) = (make(&turned, [k, zero, k, (3., 3.)], cw), make(&r, [k, zero, k, (3., 3.)], cw)); assert!(p.v == w.v && p.p == w.p, "{turned:?} {cw}"); }
         }
     }
     /// A circle has round corners, whichever way it goes, and what is wider than high is none.

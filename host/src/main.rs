@@ -217,7 +217,7 @@ const HELP: &str = "  --serve PORT     show the screen at http://localhost:PORT
   --share DIR      a folder of this computer that apps see as /sdcard/Computer
   --sim CC         a SIM card from this country, e.g. id or my, to try apps with (default: no card)
   --adb [PORT]     let adb of this computer connect to port 5555 or another one; --no-adb: do not
-  --budget MB      give file pages back and pack unused memory above this (default 50)
+  --budget MB      give file pages back and pack unused memory above this (default 50; 256 or more: quicker, apps see 4 GB; 0: no limit)
   --no-pack        never pack memory
   --no-jit         never translate native code of apps, only interpret it (as TINYDROID_JIT=0 does)
   --safe-writes    caches of apps on the disk instead of in memory, and data goes to the disk when an app asks for it
@@ -458,6 +458,7 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
         // (only a program for tests knows this option; one of a package ends when it reads it, and finds the file by itself)
         if cfg!(feature = "trace") { v.extend(["--dex".into(), o.dex.clone()]); }
         if let Some(p) = &o.proxy { v.extend(["--proxy".into(), p.clone()]); }
+        v.extend(["--budget".into(), o.cfg.budget_mb.to_string()]);
         if o.cfg.net { v.push("--net".into()); }
         for (_, n) in o.cfg.props.iter().filter(|p| p.0 == MODEL) { v.extend(["--name".into(), n.clone()]); }
         v

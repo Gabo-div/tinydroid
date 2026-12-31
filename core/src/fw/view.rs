@@ -370,7 +370,7 @@ pub fn compose(vm: &mut Vm) -> bool {
     if let Some(c) = &mut vm.ext.fw.pulse.cost { c.main.push((((crate::gl::show::now() - start) / 1000) as u32, (inked / 1000) as u32)); }
     super::pulse::there(vm, from);
     // photos that have just gone from the screen, while it moves: whoever keeps the memory looks too seldom for that
-    if !vm.ext.fw.photos.is_empty() && !vm.ext.fw.game && crate::hands::near() { let now = vm.host.now(); super::graphics::leave(vm, now); }
+    if !vm.ext.fw.photos.is_empty() && !vm.roomy() && crate::hands::near() { let now = vm.host.now(); super::graphics::leave(vm, now); }
     true
 }
 /// Everything that was kept while they were painted can go.

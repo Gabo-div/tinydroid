@@ -131,7 +131,7 @@ The port is open to this computer only, and it does not ask for a key. The shell
 | `--size WxH`, `--dpi N` | another screen, for example `--size 1080x1920 --dpi 480` |
 | `--locale id-ID` | another language and country than that of the computer |
 | `--565` | 16-bit colours, which takes less memory |
-| `--budget MB` | above this, pages of files are released and unused memory is packed (50) |
+| `--budget MB` | above this, pages of files are released and unused memory is packed (50); [with 256 or more](#files-disk-and-memory) the device is quicker, 0 is no limit |
 | `--no-pack` | do not pack memory |
 | `--no-jit` | interpret native code instead of translating it |
 | `--safe-writes` | write caches to the disk as well, and wait for the disk when an app asks for it |
@@ -209,6 +209,8 @@ The shared storage of the device is `storage/storage/emulated/0`. The app Files 
 Caches of apps stay in memory and are not written to the disk. Everything else is written, but not at once: a crash of an app or of Tinydroid loses nothing, a power failure can lose the last seconds and may damage a database that was just being written. `--safe-writes`, or the switch in Settings, writes as a phone does. Settings also shows how much has been written since the start.
 
 An app that needs more than its budget of memory gets it. It is only asked to give back caches, as on a phone that is short of memory.
+
+On a computer with memory to spare a device can be quicker. With `--budget 256` or more, or 0 for no limit, native code is translated sooner and more of it is kept, nothing is packed or released until the budget is nearly used up, and apps see a phone with 4 GB. A large app made with React Native opened in 2.4 instead of 3.5 seconds, with 5 instead of 8 seconds of work for the processor, and took 158 instead of 125 MB at its highest moment.
 
 ## Snapshots
 

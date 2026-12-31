@@ -115,9 +115,8 @@ impl Keeper {
             let s = made_of(vm, rss, files, self.budget);
             vm.log(5, "tinydroid", &s);
         }
-        // memory that went by itself is not allowed to come back as pages of files
-        self.mark = self.mark.min(rss);
-        self.files = self.files.min(files);
+        // memory that went by itself is not allowed to come back as pages of files, unless there is a lot of it and the budget is not nearly reached
+        (self.mark, self.files) = if vm.roomy() && (self.budget == 0 || rss + (28 << 10) < self.budget) { (rss, files) } else { (self.mark.min(rss), self.files.min(files)) };
         let quiet = if self.quiet != 0 { now - self.quiet } else { 0 };
         // a list has come to rest: what would soon stop the next movement is done now
         let (used, live) = (vm.heap.used_bytes(), vm.heap.live_after_full);
@@ -142,7 +141,7 @@ impl Keeper {
         // (what an app needed to open lies around when it is open, and until somebody touches it for the first time nobody waits for any of that, not even if a sign turns
         // all the time because it waits for its server)
         let watched = vm.ext.fw.pulse.alone(now) && self.shown != 0 && now > self.shown + OPEN;
-        let round = if watched && b != 0 && own > b + b / 2 { FAR } else { MS * if b != 0 && own + (4 << 10) > b { 125 } else if own + (12 << 10) > b { 250 } else if own + (20 << 10) > b { 1000 } else if own + (28 << 10) > b { 2500 } else if quiet > 0 { if vm.ext.fw.pulse.hand == 0 { 1500 } else { 3000 } } else if own > b / 2 { 6000 } else if untouched && self.shown != 0 && now > self.shown + WAITS { 3000 } else { 0 } };
+        let round = if vm.ext.fw.plenty && (b == 0 || own + (28 << 10) < b) { 0 } else if watched && b != 0 && own > b + b / 2 { FAR } else { MS * if b != 0 && own + (4 << 10) > b { 125 } else if own + (12 << 10) > b { 250 } else if own + (20 << 10) > b { 1000 } else if own + (28 << 10) > b { 2500 } else if quiet > 0 { if vm.ext.fw.pulse.hand == 0 { 1500 } else { 3000 } } else if own > b / 2 { 6000 } else if untouched && self.shown != 0 && now > self.shown + WAITS { 3000 } else { 0 } };
         // Somebody reads: the next touch needs all of that again, and he would wait for a thousand pages or two. What an app has at most it has while something moves
         let reads = quiet > 0 && vm.ext.fw.pulse.hand != 0 && now < vm.ext.fw.pulse.hand + READING;
         // A small app does not have so many pages that anybody would wait for them, and somebody who scrolls for a minute never lets four seconds pass: the hands go round,
@@ -341,6 +340,7 @@ impl Machine {
             let n = format!("{mcc}99");
             for (k, v) in [("gsm.sim.state", "READY"), ("gsm.sim.operator.iso-country", &c.sim), ("gsm.operator.iso-country", &c.sim), ("gsm.sim.operator.numeric", &n), ("gsm.operator.numeric", &n), ("gsm.sim.operator.alpha", "Tinydroid"), ("gsm.operator.alpha", "Tinydroid")] { crate::fw::os::set_prop(&mut vm, k, v); }
         }
+        crate::fw::os::plenty(&mut vm);
         for (k, v) in &c.props { if k == "tinydroid.zone" { let z = crate::zone::name(&mut vm, v, &region); crate::fw::os::set_prop(&mut vm, k, &z); } else { crate::fw::os::set_prop(&mut vm, k, v); } }
         vm.start()?;
         vm.start_daemons()?;
@@ -375,7 +375,7 @@ impl Machine {
         let s = &self.vm.ext.fw.screen;
         if s.seq == 0 && s.empty != 0 && self.vm.host.now() > s.empty { crate::fw::view::rt_schedule(&mut self.vm); }
         if self.vm.ext.fw.screen.held && self.vm.host.ready() { self.vm.ext.fw.screen.held = false; crate::fw::view::rt_schedule(&mut self.vm); }
-        if std::mem::take(&mut self.vm.ext.fw.trim) && !self.vm.ext.fw.game { self.vm.trim_memory(); }
+        if std::mem::take(&mut self.vm.ext.fw.trim) && !self.vm.roomy() { self.vm.trim_memory(); }
         crate::fw::web::tick(&mut self.vm);
         let t = self.vm.host.now();
         if crate::hands::near() { self.vm.ext.files.fs.go_on(t); }

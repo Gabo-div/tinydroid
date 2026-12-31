@@ -1267,19 +1267,21 @@ impl Vm {
         Err(Trap::New(OOM, format!("Failed to allocate a {} byte allocation", (n as u64) << self.heap.layouts[class as usize].shift)))
     }
 
+    /// Is there more memory than anybody needs? Then what would save some of it rests.
+    pub fn roomy(&self) -> bool { self.ext.fw.plenty && !self.full }
     /// How much of the heap may be in use before all of it is looked at?
     pub fn full_at(&self, now: u64) -> usize {
-        // garbage may grow to half of what lives; to a sixth when memory is short; to more than what lives while a game runs,
+        // garbage may grow to half of what lives; to a sixth when memory is short; to more than what lives where nobody has to save,
         // because everybody waits as long as it takes to find it
         let l = self.heap.live_after_full;
         // a full one takes many beats: not in the middle of a movement, if there is still some room. When memory is short that is when it hurts most
         let later = if self.ext.fw.pulse.busy(now) { l / 8 + (2 << 20) } else { 0 };
-        self.heap.least() + if self.ext.fw.game { l + (24 << 20) } else if self.tight { l / 6 + (1 << 20) + later } else { l / 2 + (3 << 20) + later }
+        self.heap.least() + if self.roomy() { l + (24 << 20) } else if self.tight { l / 6 + (1 << 20) + later } else { l / 2 + (3 << 20) + later }
     }
     pub fn gc(&mut self, force_full: bool) {
         if !self.ext.unlisted.is_empty() { crate::natives::lang::list_late(self); }
         let (t0, new, moved, pages) = (self.host.now(), self.heap.young_bytes, self.heap.promoted, if self.trace & T_GC != 0 { self.host.opened().0 } else { 0 });
-        let (old, l, game) = (self.heap.held(), self.heap.live_after_full, self.ext.fw.game);
+        let (old, l, roomy) = (self.heap.held(), self.heap.live_after_full, self.roomy());
         // in the middle of a picture and shortly before the next one there is some more room: a moment later the main thread rests, and that is a better time for it (Vm::tidy)
         let most = self.full_at(t0) + if self.strict() && self.ext.fw.pulse.busy(t0) && (self.fr.works || self.pause(t0) < self.fr.deep) { 2 << 20 } else { 0 };
         // nothing moves in steps: if much more is lost between old objects than there may be garbage, it is time for one that moves them
@@ -1345,10 +1347,10 @@ impl Vm {
             (h.row, h.stuck) = (0, 0);
             let now = self.host.now();
             h.looked(now, now - t0);
-            h.trim(if game { 128 } else { 4 });
+            h.trim(if roomy { 128 } else { 4 });
             for t in self.threads.iter_mut().flatten() { if t.on == 0 { t.shrink(); } }
             (h.mark_stack, h.found_refs) = Default::default();
-        } else { h.trim(if game { 128 } else if self.tight { 4 } else { 24 }); }
+        } else { h.trim(if roomy { 128 } else if self.tight { 4 } else { 24 }); }
         if cfg!(feature = "trace") && self.heap.check { self.verify(); }
         // as long as nothing is young
         let ended = last && self.gc_end(far);
@@ -1361,7 +1363,7 @@ impl Vm {
         self.gc_took(if last { LAST } else { full as usize }, dt);
         let old_ones = self.heap.promoted - moved;
         // (a game would rather wait longer and less often)
-        if !full && !last && !game && !self.heap.check { self.heap.learn(dt, new, old_ones); }
+        if !full && !last && !self.ext.fw.game && !self.heap.check { self.heap.learn(dt, new, old_ones); }
         if full { (h.full_at, h.full_ns, h.want, h.steps.sum) = (t0 + dt, dt, 0, 0); }
         if full || last { self.fr.deep = dt; } else { self.fr.cost = dt.max(self.fr.cost - self.fr.cost / 4); }
         if self.trace & T_GC != 0 {

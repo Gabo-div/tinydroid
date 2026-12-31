@@ -70,6 +70,7 @@ The details are in [an architecture document](docs/architecture.md).
 
 - a computer runs [several devices](docs/usage.md#more-than-one-device) at the same time (not on Windows), and they can have names;
 - a device starts in containers and virtual machines as well;
+- a device that may take [256 MB or more](docs/usage.md#files-disk-and-memory) is quicker;
 - `adb` and scripts can tap, type and read the views in every app;
 - tools such as the device panel of T3 Code [show the screen and use the apps](docs/usage.md#developing-with-adb);
 - films of the screen have up to 60 pictures a second, for these tools and for `screenrecord`, and the app does not wait for them;

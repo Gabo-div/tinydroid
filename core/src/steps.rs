@@ -317,7 +317,7 @@ impl Vm {
         // steps it takes far longer than that end: in a big app a hundred milliseconds and more instead of two)
         let soon = held > most || held > most.saturating_sub(most.saturating_sub(least) * 3 / 8) && self.host.now() > self.heap.full_at + self.heap.full_ns * 16
             // in a big heap that would be tens of megabytes. Most cycles leave out what is packed there (seeds.rs), so they come sooner, a hundred times as long after the last one
-            || !self.ext.fw.game && held > least + self.heap.live_after_full / 16 + (4 << 20) && self.host.now() > self.heap.full_at + self.heap.full_ns * 100 && !self.heap.is_small();
+            || !self.roomy() && held > least + self.heap.live_after_full / 16 + (4 << 20) && self.host.now() > self.heap.full_at + self.heap.full_ns * 100 && !self.heap.is_small();
         let due = self.tight && self.host.now() > self.heap.again && !self.heap.is_small();
         match self.heap.steps.phase {
             Phase::Idle => if self.heap.steps.prove != 0 || want != 0 || soon || due || self.heap.pack == 1 {

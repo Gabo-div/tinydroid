@@ -284,21 +284,30 @@ pub fn mk(vm: &mut Vm, c: ClassId, desc: &str, args: &[u32]) -> NRes {
     Err(Trap::call(m, &v).then(|_, st, _| Ok(st[0] as u64), &[o], 1))
 }
 
-/// Mode for games: smooth pictures are what counts, however much memory that takes. Everything that saves memory rests
-/// (machine.rs, cold.rs), translated code gets more room, and drawing gets all the processors there are.
+/// Mode for games: smooth pictures are what counts, however much memory that takes, and drawing gets all the processors there are.
 pub fn game(vm: &mut Vm, on: bool) {
     if vm.ext.fw.game == on { return; }
     vm.ext.fw.game = on;
+    plenty(vm);
+    crate::gl::pool::game(on);
+    crate::gl::host::prefer_gpu(on);
+    vm.host.game(on);
+}
+/// From this budget (MB) on a device is a phone that has enough
+const PLENTY: u32 = 256;
+/// A game takes what it wants, and a device whose budget is large does not have to save either (`Vm::roomy`): what saves memory rests (machine.rs, cold.rs), translated code gets more
+/// room and sooner, and apps see a phone that has enough.
+pub fn plenty(vm: &mut Vm) {
+    let on = vm.ext.fw.game || prop(vm, "tinydroid.budget").and_then(|v| v.parse::<u32>().ok()).is_some_and(|b| b == 0 || b >= PLENTY);
+    if vm.ext.fw.plenty == on { return; }
+    vm.ext.fw.plenty = on;
     vm.ext.fw.ram_mb = if on { 4096 } else { 512 };
     // the collector comes less often: it costs as much as there is that lives, not as there is garbage
     if !vm.heap.check { vm.heap.young_limit = if on { 8 << 20 } else { 1536 << 10 }; }
     // for apps that choose by these how good a picture they can afford
     for (k, v) in [("ro.config.low_ram", if on { "false" } else { "true" }), ("dalvik.vm.heapsize", if on { "512m" } else { "64m" }), ("dalvik.vm.heapgrowthlimit", if on { "256m" } else { "64m" })] { set_prop(vm, k, v); }
     #[cfg(target_arch = "x86_64")]
-    crate::a64::jit::game(on);
-    crate::gl::pool::game(on);
-    crate::gl::host::prefer_gpu(on);
-    vm.host.game(on);
+    crate::a64::jit::plenty(on);
 }
 /// Processors that apps see. They make as many threads, each with buffers and a stack of its own, but one thread runs them
 /// all: two are enough to share work, more would only cost memory. Games compute in several threads because they expect to.

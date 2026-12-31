@@ -50,7 +50,7 @@ An APK at the end is opened for this run, without being installed. Without optio
 
 | Option | What it does |
 |---|---|
-| `--budget MB` | Above this, pages of files are released and unused memory is packed. It is 50 unless you say something else. |
+| `--budget MB` | Above this, pages of files are released and unused memory is packed (default 50). 256 or more: quicker, apps see 4 GB; 0: no limit. |
 | `--no-pack` | Never packs memory. |
 | `--no-jit` | Interprets native code instead of translating it. |
 

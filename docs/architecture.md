@@ -105,7 +105,7 @@ To find mistakes, a development build knows these variables:
 All code starts in the interpreter (`cpu.rs`, `simd.rs`, `fast.rs`). In a browser and on processors other than x86-64 it stays there. On x86-64, what runs often is translated (`core/src/a64/jit/`):
 
 - A unit is a group of blocks that have been passed through before, at most 384 instructions, so that a loop does not leave the processor registers. Condition flags are computed only if somebody reads them. Targets that are known only at run time are looked up in a table without leaving translated code. An instruction that has no translation calls its function in the interpreter.
-- "Often" begins at 60 times and doubles with every 256 KB of code, up to 480. The space is a ring of 3 MB (64 MB for games); when it is full, the oldest 384 KB go, and what is still in use soon comes back.
+- "Often" begins at 60 times and doubles with every 256 KB of code, up to 480. The space is a ring of 3 MB; when it is full, the oldest 384 KB go, and what is still in use soon comes back. For games, and where the budget is large, it is 64 MB, and "often" is 12 times.
 - The code lies in memory that is mapped twice, once for writing and once for executing. If the system refuses that, everything is interpreted.
 - Nearly all vector instructions have a translation (`jit/vec.rs`), and some pairs that often come together are done at once. `tests/perf/neon.sh` measures real decoders.
 - The result is the same as the interpreter's, bit for bit. `jit/test.rs` compares the two with random programs, and the interpreter was compared with QEMU. NaN values differ between Arm and x86, but every such case makes x86 report "invalid"; that report becomes a fault, and the interpreter repeats the instruction (`fpu.rs`).
@@ -189,6 +189,8 @@ Objects lie in regions of 64 KiB (`heap.rs`). New ones are collected often and q
 ### Files and the budget
 
 Pages of mapped files are released when they exceed seven eighths of the budget, or every second if they have grown by 6 MB. What is read once from an APK is released after every megabyte. On Windows, which leaves such pages in the working set until somebody asks, the pages of this program and of the libraries of Windows are released, too (`host/src/win/count.rs`). They stay in the memory of the system while there is room, so what is touched again comes back at once.
+
+With 256 MB or more, and with 0 for no limit, nobody has to save (`plenty` in `fw/os.rs`): the translator has more room, the collector comes less often, and apps see a phone with 4 GB. Nothing is packed or released until 28 MB are left (`Vm::roomy` stays true until 24 MB of own memory are left); from there on everything is as above.
 
 An app that needs more than the budget is asked to give back its caches (`Keeper` in `machine.rs`): `onTrimMemory`, as on a phone that is short of memory, after three seconds above the budget, then at most every 20 seconds. It hears nothing while somebody scrolls.
 

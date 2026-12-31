@@ -282,14 +282,14 @@ pub fn provide(s: Space, less: bool) {
     let v3 = !less && f!("avx2") && f!("bmi1") && f!("bmi2") && f!("lzcnt");
     let mut j = Box::new(Jit { s, all_of: s.len, top: 0, free: s.len, high: 0, st: Stubs::default(), tabs: [Tab::new(), Tab::new()], near: (0..HANDS).map(|_| [vec![], vec![]]).collect(), old: vec![], slots: COUNTS, regions: vec![], split: 0, turned: None, press: 0, notes: vec![], has: (v3, v3, v3 && f!("fma")), traps: s.traps, touched: 0, often: OFTEN, step: STEP, all: false, greedy: false, stats: Stats::default(), slow: Default::default(), odd: HashMap::new(), calm: None, more: false });
     j.stubs();
-    if j.all_of > USUAL { j.room(unsafe { GAME }); }
+    if j.all_of > USUAL { j.room(unsafe { PLENTY }); }
     unsafe { J = Some(j); ON = 2; }
 }
-/// Bytes of code that ordinary apps get; a game gets all of the space. What is not used does not take memory.
+/// Bytes of code that there are where memory is to be saved; a game gets all of the space. What is not used does not take memory.
 pub const USUAL: usize = 3 << 20;
-static mut GAME: bool = false;
-/// A game runs: its code is worth translating sooner, and there is room for more of it. Or no longer.
-pub fn game(on: bool) { unsafe { GAME = on; } if let Some(j) = jit() { j.room(on); } }
+static mut PLENTY: bool = false;
+/// Nobody has to save memory: code is worth translating sooner, and there is room for more of it. Or no longer.
+pub fn plenty(on: bool) { unsafe { PLENTY = on; } if let Some(j) = jit() { j.room(on); } }
 /// Interpret from now on.
 pub fn off() { unsafe { ON = 1; } }
 pub fn again() { unsafe { if J.is_some() { ON = 2; } } }
@@ -313,15 +313,15 @@ impl Look for Seen<'_> {
 }
 
 impl Jit {
-    fn room(&mut self, game: bool) {
+    fn room(&mut self, plenty: bool) {
         if self.all_of <= USUAL { return; }
         // what is there already stays, so there is no way back to less than that
         let usual = if cfg!(feature = "trace") { std::env::var("TINYDROID_CODE").ok().and_then(|v| v.parse::<usize>().ok()).map_or(USUAL, |k| (k << 10).max(FIXED + PART + LONGEST)) } else { USUAL };
-        self.s.len = if game { self.all_of } else { usual.max(self.held() + LONGEST).min(self.all_of) };
+        self.s.len = if plenty { self.all_of } else { usual.max(self.held() + LONGEST).min(self.all_of) };
         if self.split == 0 { self.free = self.s.len; }
-        // big engines have a lot of code that runs a few times for each picture: none of it should wait for long, however much is there already
-        (self.often, self.step) = if game { (OFTEN / 5, usize::MAX) } else { (OFTEN, STEP) };
-        if game && self.slots < COUNTS << 4 { let _alone = Alone::new(); for o in &OWN { self.free(o); } self.slots = COUNTS << 4; }
+        // big engines, and apps whose scripts are interpreted, have a lot of code that runs a few times for each picture: none of it should wait for long, however much is there already
+        (self.often, self.step) = if plenty { (OFTEN / 5, usize::MAX) } else { (OFTEN, STEP) };
+        if plenty && self.slots < COUNTS << 4 { let _alone = Alone::new(); for o in &OWN { self.free(o); } self.slots = COUNTS << 4; }
         ALL.enough.store(self.enough(), Relaxed);
     }
     /// The place where a hand counts goes away.

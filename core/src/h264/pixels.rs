@@ -261,23 +261,49 @@ fn patch<'a>(t: &'a mut [u8; 24 * 24], s: &[u8], st: usize, w: i32, h: i32, x: i
 /// quarter samples of luma, eighths of chroma.
 pub fn fetch(d: &mut Out, f: &Frame, p: usize, x: i32, y: i32, mv: [i16; 2], bw: usize, bh: usize) {
     let (o, st) = f.plane(p);
-    let s = &f.px[o..];
+    let k = (p > 0) as usize;
+    fetch_from(d, &f.px[o..], st, (f.w >> k, f.h >> k), p == 0, x, y, mv, bw, bh);
+}
+/// The same from anywhere: `s` has lines of `st` bytes, and a picture of this size in them
+#[allow(clippy::too_many_arguments)]
+pub fn fetch_from(d: &mut Out, s: &[u8], st: usize, (w, h): (usize, usize), bright: bool, x: i32, y: i32, mv: [i16; 2], bw: usize, bh: usize) {
+    let (w, h) = (w as i32, h as i32);
     let mut t = std::mem::MaybeUninit::<[u8; 24 * 24]>::uninit();
     // bytes have no invalid values, and what is read of this was written before
     let t = unsafe { &mut *t.as_mut_ptr() };
-    if p == 0 {
+    if bright {
         let (px, py) = (x + (mv[0] >> 2) as i32, y + (mv[1] >> 2) as i32);
         let (dx, dy) = ((mv[0] & 3) as i32, (mv[1] & 3) as i32);
-        let (w, h) = (f.w as i32, f.h as i32);
         let (s, o, st) = if px < 2 || py < 2 || px + bw as i32 + 3 > w || py + bh as i32 + 3 > h { (patch(t, s, st, w, h, px - 2, py - 2, bw as i32 + 5, bh as i32 + 5), 2 * 24 + 2, 24) } else { (s, py as usize * st + px as usize, st) };
         match bw { 16 => luma::<16>(d, s, o, st, bh, dx, dy), 8 => luma::<8>(d, s, o, st, bh, dx, dy), _ => luma::<4>(d, s, o, st, bh, dx, dy) }
     } else {
         let (px, py) = (x + (mv[0] >> 3) as i32, y + (mv[1] >> 3) as i32);
         let (dx, dy) = (mv[0] & 7, mv[1] & 7);
-        let (w, h) = (f.w as i32 / 2, f.h as i32 / 2);
         let (s, o, st) = if px < 0 || py < 0 || px + bw as i32 + 1 > w || py + bh as i32 + 1 > h { (patch(t, s, st, w, h, px, py, bw as i32 + 1, bh as i32 + 1), 0, 24) } else { (s, py as usize * st + px as usize, st) };
         match bw { 8 => bilinear::<8>(d, s, o, st, bh, dx, dy), 4 => bilinear::<4>(d, s, o, st, bh, dx, dy), _ => bilinear::<2>(d, s, o, st, bh, dx, dy) }
     }
+}
+/// How far 16 x 16 samples are away from each other, all in all, as soon as that is known to be at least `most`
+#[cfg(target_arch = "x86_64")]
+pub fn apart16(a: &[u8], sa: usize, b: &[u8], sb: usize, most: u32) -> u32 {
+    let (a, b) = (&a[..15 * sa + 16], &b[..15 * sb + 16]);
+    let mut n = 0;
+    for y in (0..16).step_by(4) {
+        // SAFETY: the last of these lines ends where the slices do
+        n += unsafe {
+            let l = |k: usize| _mm_sad_epu8(_mm_loadu_si128(a.as_ptr().add((y + k) * sa) as *const __m128i), _mm_loadu_si128(b.as_ptr().add((y + k) * sb) as *const __m128i));
+            let s = _mm_add_epi32(_mm_add_epi32(l(0), l(1)), _mm_add_epi32(l(2), l(3)));
+            _mm_cvtsi128_si32(_mm_add_epi32(s, _mm_srli_si128::<8>(s))) as u32
+        };
+        if n >= most { break; }
+    }
+    n
+}
+#[cfg(not(target_arch = "x86_64"))]
+pub fn apart16(a: &[u8], sa: usize, b: &[u8], sb: usize, most: u32) -> u32 {
+    let mut n = 0;
+    for y in 0..16 { n += a[y * sa..][..16].iter().zip(&b[y * sb..][..16]).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>(); if n >= most { break; } }
+    n
 }
 /// Weigh what is there.
 pub fn scale(d: &mut Out, w: usize, h: usize, log: u32, k: i32, off: i32) {

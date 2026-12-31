@@ -3,7 +3,7 @@
 //! and without sound. Its streams go on when another app takes the place of this process.
 use super::sh::{Fds, Sh};
 use super::*;
-use crate::fw::view::Film;
+use crate::fw::lab::{Film, Wish};
 use crate::gfx::geom::IRect;
 
 const SERVER: &str = "com.genymobile.scrcpy.Server";
@@ -12,9 +12,11 @@ const VERSION: &str = "4.0";
 /// What a packet of the film is, beside its time: what a decoder has to know, a picture that needs none before it
 const CONFIG: u64 = 1 << 62;
 const KEY: u64 = 1 << 61;
-/// About so many bytes for a picture, and at least so long until the next one (ns)
+/// At least so long from one picture to the next (ns): more than 60 in a second the screen does not have either
+const PACE: u64 = 1_000_000_000 / 60;
+/// About so many bytes for a picture, and half as many if there are twice as many of them
 const ROOM: usize = 48 << 10;
-const PACE: u64 = 33_000_000;
+fn room(pace: u64) -> usize { (ROOM as u64 * pace.min(2 * PACE) / (2 * PACE)) as usize }
 /// Nothing happens on the screen: after so long the same picture comes again, or whoever watches takes the film for broken
 const STILL: u64 = 2_000_000_000;
 /// The longest message that is read. The pipe asks for nothing more while it has as much as that.
@@ -159,29 +161,54 @@ async fn video(cx: Cx, c: Rc<Cast>, on: Option<((i32, i32), i64)>, rx: Rc<Pipe>,
     let mut film: Option<Rc<RefCell<Film>>> = None;
     // the time of the last picture (us)
     let mut time = 0;
+    let pack = |s: crate::fw::lab::Shot, f: &Film, size: &mut (i32, i32), time: &mut u64| -> Vec<u8> {
+        let mut b = vec![];
+        if f.wish.size != *size { *size = f.wish.size; if o.stream { b.extend(sized(*size)); } }
+        c.size.set(*size);
+        let ago = cx.vm().host.now().saturating_sub(s.at) / 1000;
+        *time = (*time + 1).max(((cx.vm().host.wall_ms() - start).max(0) as u64 * 1000).saturating_sub(ago));
+        if s.key { packet(&mut b, CONFIG, &f.head); }
+        packet(&mut b, if s.key { KEY | *time } else { *time }, &s.d);
+        b
+    };
     loop {
+        let mut turned = None;
         let go = cx.until(|| {
-            if cx.leaving() || c.over.get() || tx.gone.get() || rx.shut.get() { return Some(false); }
+            if cx.leaving() || c.over.get() || tx.gone.get() || rx.shut.get() { return Some(None); }
             let vm = cx.vm();
             // it begins, or the device was turned
-            if film.as_ref().is_none_or(|f| !f.borrow().fits(vm)) { let (w, h) = wants(); film = Some(Film::new(vm, (w, h), IRect::new(0, 0, w, h))); }
-            if !tx.q.borrow().is_empty() { return None; }
-            match film.as_ref()?.borrow_mut().due(vm, c.fresh.get(), STILL) { Ok(()) => Some(true), Err(at) => { cx.again(at); None } }
+            if film.as_ref().is_none_or(|f| !f.borrow().fits(vm)) {
+                if let Some(old) = film.take() {
+                    let shots = old.borrow_mut().finish();
+                    if !shots.is_empty() { turned = Some((old, shots)); }
+                }
+                let (w, h) = wants();
+                film = Some(Film::new(vm, Wish { size: (w, h), at: IRect::new(0, 0, w, h), room: room(o.pace), pace: o.pace, keys: u64::MAX }));
+                if turned.is_some() { return Some(None); }
+            }
+            let mut f = film.as_ref()?.borrow_mut();
+            // (nobody makes pictures for somebody who has not taken the last one yet)
+            f.open = tx.q.borrow().is_empty();
+            if !f.open { return None; }
+            match f.next(vm, c.fresh.replace(false), STILL) { Ok(s) => Some(Some(s)), Err(at) => { cx.again(at); None } }
         }).await;
-        let (true, Some(f)) = (go, &film) else { break };
-        let mut b = vec![];
-        {
-            let mut f = f.borrow_mut();
-            if f.size != size { size = f.size; if o.stream { b.extend(sized(size)); } }
-            c.size.set(size);
-            time = (time + 1).max((cx.vm().host.wall_ms() - start).max(0) as u64 * 1000);
-            let (key, d) = f.take(cx.vm(), c.fresh.replace(false), ROOM, o.pace);
-            if key { packet(&mut b, CONFIG, &f.e.head()); }
-            packet(&mut b, if key { KEY | time } else { time }, &d);
+        if let Some((old, shots)) = turned {
+            let mut ok = true;
+            for s in shots { let b = pack(s, &old.borrow(), &mut size, &mut time); if !tx.write(&cx, &b).await { ok = false; break; } }
+            if !ok { break; }
+            continue;
         }
+        let (Some(s), Some(f)) = (go, &film) else { break };
+        let b = pack(s, &f.borrow(), &mut size, &mut time);
         if !tx.write(&cx, &b).await { break; }
     }
-    if cx.leaving() && !c.over.get() && !tx.gone.get() { next_process(&cx, &c, "video", [size.0 as i64, size.1 as i64, start]).await; }
+    if cx.leaving() && !c.over.get() && !tx.gone.get() {
+        if let Some(f) = &film {
+            let shots = f.borrow_mut().finish();
+            for s in shots { let b = pack(s, &f.borrow(), &mut size, &mut time); tx.q.borrow_mut().extend(b); }
+        }
+        next_process(&cx, &c, "video", [size.0 as i64, size.1 as i64, start]).await;
+    }
 }
 /// Fingers and keys. They may do what `input` may (robot.rs); who touches an app that he does not develop reads on its screen why nothing happens.
 async fn control(cx: Cx, c: Rc<Cast>, on: bool, rx: Rc<Pipe>, tx: Rc<Pipe>) {
@@ -258,6 +285,16 @@ mod tests {
         // nobody waits for the end of one that there is not, or that cannot be true
         assert_eq!(long(&[99, 0, 0]), Some(0));
         assert_eq!(long(&[1, 0x7f, 0, 0, 0]), Some(0));
+    }
+    /// As many pictures as the screen can have, or fewer if that is what somebody wants, and always as many bytes in a second.
+    #[test]
+    fn how_often() {
+        let p = |s: &str| parse(&format!("4.0 audio=false tunnel_forward=true{s}").split(' ').map(String::from).collect::<Vec<_>>()).unwrap().1;
+        for (s, a_second) in [("", 60), (" max_fps=60", 60), (" max_fps=120", 60), (" max_fps=0", 60), (" max_fps=30", 30), (" max_fps=10", 10)] {
+            let o = p(s);
+            assert_eq!((1e9 / o.pace as f64).round() as u32, a_second, "{s}");
+            assert_eq!(room(o.pace), if a_second == 60 { 24 << 10 } else { 48 << 10 }, "{s}");
+        }
     }
     #[test]
     fn what_it_is_asked_for() {

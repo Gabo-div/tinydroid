@@ -92,7 +92,7 @@ Android Studio, Gradle, Flutter and React Native find the device as soon as `adb
 | Looking | `logcat`, `dumpsys`, `screencap`, `screenrecord`, `top`, and about a hundred Unix commands |
 | Settings | `settings`, `wm`, `svc power stayon`, `cmd uimode night yes` for the dark theme, `cmd clipboard`, `svc wifi disable` or `cmd connectivity airplane-mode enable` for apps without a network |
 | State | `snapshot` keeps [the whole device](#snapshots) as it is, and goes back to that (on Linux) |
-| On another screen | tools that bring version 4 of the server of scrcpy along, such as the device panel of T3 Code. They get the picture, and send taps, keys and text. There is no sound |
+| On another screen | tools that bring version 4 of the server of scrcpy along, such as the device panel of T3 Code. They get up to 60 pictures a second, and send taps, keys and text. There is no sound |
 
 `screencap`, `screenrecord` and tools that show the screen leave windows black that forbid pictures (`FLAG_SECURE`), as on a phone, and `screencap` says so in `logcat`. In the window of Tinydroid and on the page of `--serve` they are there.
 
@@ -160,6 +160,8 @@ Set it in Settings, with the FPS button of the window, or through adb:
 In the console, `fps 120` sets it, and `rate 5` counts for five seconds how many frames were shown and how evenly they came.
 
 If an app is too heavy for the chosen rate, it gets an even fraction of it, for example 60 instead of 120. Games do not: each of their frames is shown as soon as it is there.
+
+A film of the screen (`screenrecord`, tools that show it) has what the device draws: at a rate of 30 no more than 30, and never more than 60 pictures a second.
 
 The status bar shows how much RAM is in use. Under "Status bar" in Settings one line hides that, and another one shows the frame rate beside it.
 

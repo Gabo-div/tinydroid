@@ -15,7 +15,7 @@ This document explains the ideas and says in which files they are. [Building](bu
 | `core/src/dj/` | translator from DEX to x86-64 |
 | `core/src/a64/` | ARM64: interpreter, translator (`jit/`), system calls (`proc.rs`), functions of libc in Rust (`hle.rs`), `malloc` (`blocks.rs`), JNI |
 | `core/src/hands.rs` | more processor cores for native code |
-| `core/src/fw/` | native side of the framework: `view.rs` screen, `pulse.rs` time of the frames, `input.rs`, `text.rs`, `res.rs`, `audio.rs`, `os.rs` |
+| `core/src/fw/` | native side of the framework: `view.rs` screen, `lab.rs` films of it, `pulse.rs` time of the frames, `input.rs`, `text.rs`, `res.rs`, `audio.rs`, `os.rs` |
 | `core/src/gfx/` | 2D drawing, fonts, picture files |
 | `core/src/gl/` | OpenGL ES: a renderer of our own, and `host.rs` for the graphics card |
 | `core/src/h264/`, `h265/`, `sound/` | decoders for video and sound |
@@ -384,7 +384,12 @@ There is no keyboard on the screen, only a note of whether a phone would have on
 
 What a script lets go on beside itself (`&`) is a job with a number of its own (`exec::beside`). `/proc`, `ps` and `kill` know it, and an app does not. `screenrecord` is always one, also while somebody waits for it.
 
-The server of scrcpy is a program for Android that such tools copy to the device. Nobody looks into that file: `core/src/adb/scrcpy.rs` speaks its protocol. The film for it and for `screenrecord` (`Film` in `core/src/fw/view.rs`) goes through an H.264 encoder that is made for screens (`core/src/h264/enc.rs`). While nothing changes on the screen it has nothing to do.
+The server of scrcpy is a program for Android that such tools copy to the device. Nobody looks into that file: `core/src/adb/scrcpy.rs` speaks its protocol. The film for it and for `screenrecord` is made in `core/src/fw/lab.rs`, with up to 60 pictures a second:
+
+- It has the screen on a sheet of its own. What has only moved is copied there, the rest is painted, as for a window (`Sight`).
+- A helper makes that smaller and puts it through an H.264 encoder that is made for screens (`core/src/h264/enc.rs`), while the app is at its next frame. The encoder looks where things have come from, so a page that slides in is not sent again.
+- If the helper or whoever watches cannot keep up, pictures are left out, and the next one has everything that changed meanwhile. The app waits for neither of them.
+- What moves is coarse, and gets sharp when it stands still. While nothing changes on the screen nobody has anything to do.
 
 It is the shell of a phone that somebody has bought, without root. `run-as` is there for every app that is installed, not only for debuggable ones.
 

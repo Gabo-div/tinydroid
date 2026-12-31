@@ -2,7 +2,7 @@
 app, be it under development or as people get it, what a shell may see, connections in both directions, and what Android Studio, Gradle, Flutter and React Native
 send. The app is tests/dev, built three times: under development, released, and tests for it that somebody else has signed. ADB=<client>, PORT, KEEP=1: the log stays.
 adb.py halves <port>: a message that comes in two halves, which the real adb does only once in a while"""
-import contextlib, hashlib, os, re, select, shutil, signal, socket, struct, subprocess, sys, tempfile, threading, time
+import contextlib, hashlib, os, re, select, shutil, signal, socket, statistics, struct, subprocess, sys, tempfile, threading, time
 import xml.etree.ElementTree as XML
 
 def halves(port):
@@ -493,13 +493,17 @@ def home(d):
         if m: tap(m[0][1]); d.ok('a finger there opens that one, too', page('Settings'), d.out('dumpsys window | grep mCurrentFocus'))
         d.p.terminate(); d.p.wait()
 
+def preferences(d):
+    """The settings of the home screen are there"""
+    d.sh('am start -a android.intent.action.MAIN -c android.intent.category.HOME'); d.front(HOME); l, o, r, u = map(int, re.search(r'text="Settings"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.out('uiautomator dump /dev/tty')).groups()); d.sh(f'input tap {(l + r) // 2} {(o + u) // 2}')
+    d.until(lambda: f'{HOME}/{HOME}.Settings}}' in d.out('dumpsys window | grep mCurrentFocus'))
 def bar(d):
     """How much memory is used stands in the status bar, until somebody turns that off in the settings"""
     def places(): return {t: ((int(l) + int(r)) // 2, (int(o) + int(u)) // 2) for t, l, o, r, u in re.findall(r'text="([^"]+)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.out('uiautomator dump /dev/tty'))}
     def tap(at): d.sh('input tap %d %d' % at)
     def settings():
         """The settings, at their end"""
-        d.sh('am start -a android.intent.action.MAIN -c android.intent.category.HOME'); d.front(HOME); tap(places()['Settings']); d.until(lambda: f'{HOME}/{HOME}.Settings}}' in d.out('dumpsys window | grep mCurrentFocus'))
+        preferences(d)
         for _ in range(4): d.sh('input swipe 360 1150 360 150 60')
         time.sleep(1.2)
     def ink():
@@ -832,6 +836,9 @@ class Film:
         r = subprocess.run([decoder(), f, f + '.yuv'], capture_output=True, text=True); b = open(f + '.yuv', 'rb').read() if os.path.exists(f + '.yuv') else b''; n = w * h * 3 // 2; os.path.exists(f + '.yuv') and os.remove(f + '.yuv')
         if len(b) < n or len(b) % n or r.returncode or ' 0 broken' not in r.stdout: self.d.ok('it can be decoded', False, (r.returncode, r.stdout[-300:], r.stderr[-300:], len(b), n)); return 0, 0, None
         return w, h, lambda x, y: b[len(b) - n + y * w + x]
+    def pace(self, since=0):
+        """Milliseconds from one picture to the next while something moves, as the film itself says: half of them are no longer"""
+        t = [x[2] for x in self.all[since:] if x[1] in ('key', 'delta') and len(x[3]) > 300]; return statistics.median(b - a for a, b in zip(t, t[1:])) / 1000 if len(t) > 9 else 1e9
     def same(self, what, by=1, off=0, was=None):
         """The film shows what a screenshot shows, or this one from before: that many times smaller, and so far from the top"""
         def look():
@@ -842,6 +849,11 @@ class Film:
                 for x in range(4, w - 4, 17): r, g, b = (sum(c) / len(c) for c in zip(*(dot(i, j) for i in part(x) for j in part(y)))); v.append(abs(16 + (.2126 * r + .7152 * g + .0722 * b) * 219 / 255 - at(x, y + off)))
             self.why = f'on the average {sum(v) / len(v):.2f} away, {sum(e > 24 for e in v)} of {len(v)} points are something else'; return sum(v) / len(v) < 2.5 and sum(e > 24 for e in v) * 50 < len(v)
         self.d.ok(what, self.d.until(look, 8), (self.why, self.kinds()[-9:], self.over))
+def smooth(d, film):
+    """A list moves under a finger. `film` does what it is given, and says how far the pictures that it has of that are from each other, in milliseconds"""
+    preferences(d); time.sleep(1); l = []
+    while len(l) < 4 and min(l, default=99) > 28: l.append(film(lambda: d.sh('input swipe 360 1000 360 300 900; input swipe 360 300 360 1000 900; sleep .5')))
+    d.ok('what moves is as smooth as on the screen', min(l) <= 28, l)
 def windows(d):
     """A window over the app comes and goes as its style says, and what lies behind it gets darker with it. How long that takes somebody has set: here ten times as long, and then no time at all"""
     def look():
@@ -877,6 +889,8 @@ def film(d):
         n = len(f.all); t = time.time(); f.tap(200, 200); d.hears('a finger', '^pressed 1$'); d.ok('one sees that', wait(lambda: len(f.all) > n and max(len(x[3]) for x in f.all[n:]) > 100), f.kinds(n)); f.same('and what has come of it')
         f.finger(0, 200, 200); f.finger(0, 300, 200, 7); f.finger(1, 300, 200, 7); f.finger(1, 200, 200); d.hears('a second finger is not the first one', '^pressed 2$'); d.sh('sleep .3'); d.ok('and is nothing by itself', not d.heard('^pressed 3$', .5), d.last)
         f.tap(200, 540); w = 'a\u00e9 b'.encode(); f.tell(b'\x01' + struct.pack('>I', len(w)) + w); d.ok('text', wait(lambda: 'text="a\u00e9 b"' in d.out('uiautomator dump /dev/tty')), d.out('uiautomator dump /dev/tty')); f.key(67); d.ok('a key', wait(lambda: 'text="a\u00e9 "' in d.out('uiautomator dump /dev/tty')), d.out('uiautomator dump /dev/tty')); f.same('what was written')
+        def moving(it): n = len(f.all); it(); return f.pace(n)
+        smooth(d, moving); f.same('and sharp when it has come to rest'); d.open(DEV)
         # the device goes over to another app, and with it the film
         n = len(f.all); f.finger(0, 200, 200); d.open(REL); f.finger(1, 200, 200); d.ok('another app: the film goes on', wait(lambda: 'key' in f.kinds(n), 12) and not f.over and f.p.poll() is None, (f.kinds(n), f.over, open(f.out).read())); f.same('and shows that one'); d.ok('it has the size that it had', 'session' not in f.kinds(), f.kinds(n))
         t = [x[2] for x in f.all if x[1] in ('key', 'delta')]; d.ok('time goes on there, too', t == sorted(t), t[-9:])
@@ -953,6 +967,8 @@ def record(d):
     d.open(DEV); n = begins(); time.sleep(1); d.sh('wm set-user-rotation lock 1'); time.sleep(2); ends('turned', n); s = Shot(d, f); d.eq('turned: its size', s.size, (720, 1280)); s.same('turned: all of the screen, smaller', 1280 / 720, 438); w, h, at = s.shows(); d.ok('turned: nothing beside it', at and {at(x, y) for x in (3, 360, 716) for y in (3, 430, 850, 1276)} == {16}, at and [at(360, y) for y in range(424, 450)]); d.sh('wm set-user-rotation lock 0')
     # two at a time, and one that is smaller
     n = begins(), begins('--size=360x640', g); d.ok('two at a time', all(d.until(lambda: size(x) > 999, 5) for x in (f, g)) and n[0] != n[1], n); ends('two', *n); Shot(d, f).same('one of them'); Shot(d, g).same('and the smaller one', 2)
+    def moving(it): n = begins(); time.sleep(.5); it(); ends('smooth', n); return Shot(d, f).pace()
+    smooth(d, moving); Shot(d, f).same('and sharp when it has come to rest')
     # somebody waits for it
     t = time.time(); d.says('so long and no longer', 0, '^$', 'shell', f'screenrecord --time-limit 2 {f}'); t = time.time() - t; s = Shot(d, f); d.ok('two seconds', 2 <= t < 8 and 1.9 < s.long < 3, (t, s.long))
     pid = lambda: d.until(lambda: d.out('pidof screenrecord'), 5)

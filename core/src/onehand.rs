@@ -19,6 +19,7 @@ pub fn near() -> bool { true }
 pub fn idle() -> bool { false }
 pub fn called() -> bool { false }
 pub fn call() {}
+pub fn ring() {}
 pub fn more() {}
 pub fn mind(_: u64) {}
 pub fn halt() {}
@@ -42,6 +43,7 @@ pub fn helped() -> bool { false }
 pub fn calm<R>(f: impl FnOnce() -> R) -> R { f() }
 pub fn errand(_: &mut Vm, f: Box<dyn FnOnce() + Send>) -> Trap { f(); Trap::Yield }
 pub fn ahead(_: &mut Vm, _: Box<dyn FnOnce() + Send>) -> bool { false }
+pub fn yield_job(_: Box<dyn FnOnce() + Send>) -> bool { false }
 pub fn landed(_: &mut Vm) -> bool { false }
 pub fn back<T: 'static>(_: &mut Vm) -> Result<Option<Option<T>>, Trap> { Ok(None) }
 pub fn ship<T: Send + 'static>(_: &mut Vm, _: bool, f: impl FnOnce() -> T + Send + 'static) -> Result<Option<T>, Trap> { Ok(Some(f())) }

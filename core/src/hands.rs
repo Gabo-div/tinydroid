@@ -356,6 +356,8 @@ pub fn call() {
     if CALL.swap(true, SeqCst) { return; }
     if ASLEEP.load(SeqCst) { if let Some(f) = *BELL.lock().unwrap() { f(); } }
 }
+/// The same for a helper, who works without the others being there. Not only when it sleeps: it may be about to, and a bell that has rung is heard then.
+pub fn ring() { CALL.store(true, SeqCst); if let Some(f) = *BELL.lock().unwrap() { f(); } }
 /// So many threads that are out have been woken, and one that is at home: the hands that go on with them may be asleep.
 pub fn woken(vm: &Vm, out: usize, home: bool) {
     if !many() { return; }
@@ -654,6 +656,13 @@ pub fn ahead(vm: &mut Vm, f: Box<dyn FnOnce() + Send>) -> bool {
     put(p, true, Box::new(move || sure(f).map(|()| Box::new(()) as Out)));
     true
 }
+/// If another job waits for a helper, put this one behind it so that one goes first.
+pub fn yield_job(f: Box<dyn FnOnce() + Send>) -> bool {
+    let p = pit();
+    if p.jobs.is_empty() { return false; }
+    put(p, false, Box::new(move || sure(f).map(|()| Box::new(()) as Out)));
+    true
+}
 /// What the file system wants to have done before it can answer the native that has just asked it (`Fs::errand`). The native returns what this says, and is run again from its start.
 pub fn errand(vm: &mut Vm, f: Box<dyn FnOnce() + Send>) -> Trap {
     let f: Job = Box::new(move || sure(f).map(|()| Box::new(()) as Out));
@@ -717,9 +726,7 @@ fn dig(k: usize) {
         drop(left);
         OPEN.fetch_sub(1, SeqCst);
         RIPE.store(true, SeqCst);
-        // not only when it sleeps: it may be about to, and a bell that has rung is heard then
-        CALL.store(true, SeqCst);
-        if let Some(f) = *BELL.lock().unwrap() { f(); }
+        ring();
         p = pit();
     }
 }

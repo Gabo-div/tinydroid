@@ -6,13 +6,13 @@
 //! which the host shows at once. Only content that arrives as pixels (video,
 //! lockCanvas) owns memory.
 use super::graphics::*;
+use super::lab::Film;
 use super::os::*;
 use super::proof;
 use crate::gfx::canvas::*;
 use crate::gfx::damage::*;
 use crate::gfx::geom::*;
 use crate::gfx::paint::*;
-use crate::h264::enc::Encoder;
 use crate::heap::*;
 use crate::natives::lang::err;
 use crate::vm::*;
@@ -53,7 +53,7 @@ fn came(vm: &mut Vm, parcel: Ref) -> Option<SurfRc> { let p = native_of(vm, parc
 /// `damage`: this has to be painted again for everybody. `owed`: only the host lacks that, because it could not take a change (`held`) or has lost it. `band`: the lines that are drawn. `grab`: somebody wants all of it.
 /// `turn`: how the device is held, in quarters from the way it was made; `w` and `h` are what one sees then. `wait`: it was
 /// just turned, and until then nothing is shown, so that nobody sees windows that have the old size.
-pub struct Screen { pub w: i32, pub h: i32, pub dpi: i32, pub fmt: Fmt, pub seq: u32, pub damage: IRect, pub owed: IRect, pub on: bool, pub held: bool, /* until when a device without a window shows nothing */ pub empty: u64, pub turn: i32, pub wait: u64, band: Vec<u8>, grab: Grab, /* the graphics card has put the last picture into the window */ straight: bool, /* what lies above the picture of the graphics card; None: not drawn since it changed */ above: Option<Rc<crate::gl::host::Above>>, /* whose picture that was */ front: Option<Weak<RefCell<Surf>>>, /* how often it was looked for what changed */ pub round: u32, /* for tests: what a host has seen so far */ proof: Option<Box<proof::Proof>>, films: Vec<Weak<RefCell<Film>>> }
+pub struct Screen { pub w: i32, pub h: i32, pub dpi: i32, pub fmt: Fmt, pub seq: u32, pub damage: IRect, pub owed: IRect, pub on: bool, pub held: bool, /* until when a device without a window shows nothing */ pub empty: u64, pub turn: i32, pub wait: u64, band: Vec<u8>, grab: Grab, /* the graphics card has put the last picture into the window */ straight: bool, /* what lies above the picture of the graphics card; None: not drawn since it changed */ above: Option<Rc<crate::gl::host::Above>>, /* whose picture that was */ front: Option<Weak<RefCell<Surf>>>, /* how often it was looked for what changed */ pub round: u32, /* for tests: what a host has seen so far */ proof: Option<Box<proof::Proof>>, pub films: Vec<Weak<RefCell<Film>>> }
 #[derive(Default)]
 enum Grab { #[default] No, Wanted, Done(Vec<u32>) }
 /// Lines that are drawn at a time
@@ -94,97 +94,22 @@ pub fn veiled(vm: &Vm) -> Option<String> {
     flatten(vm, None, &IRect::new(0, 0, s.w, s.h)).iter().find(|v| v.secret()).map(|v| format!("{} forbids pictures (FLAG_SECURE): it is black in them, but not on the screen", v.s.borrow().name))
 }
 
-/// Somebody films the screen (adb/scrcpy.rs, adb/record.rs). `miss`: the parts of it that have changed since he got the last picture. While he waits (`want`) the compositor gives him all of them at
-/// once, then `new` is true, and `cost` is how long that took, in ns.
-pub struct Film { pub e: Encoder, pub size: (i32, i32), /* where the screen is in it; around that it is black */ at: IRect, new: bool, cost: u64, want: bool, miss: Vec<IRect>, /* the size of the screen, and all of it if the film is not as large as that */ of: (i32, i32), all: Vec<u32>, /* windows that are black for him */ secret: Vec<u64>, /* when he took the last picture, and when he may have the next one (ns) */ last: Option<u64>, next: u64 }
-impl Film {
-    pub fn new(vm: &mut Vm, size: (i32, i32), at: IRect) -> Rc<RefCell<Film>> {
-        let s = &mut vm.ext.fw.screen;
-        let of = (s.w, s.h);
-        let f = Rc::new(RefCell::new(Film { e: Encoder::new(size.0 as usize, size.1 as usize), size, at, new: false, cost: 0, want: false, miss: vec![IRect::new(0, 0, s.w, s.h)], of, all: if size == of { vec![] } else { vec![0; s.w as usize * s.h as usize] }, secret: vec![], last: None, next: 0 }));
-        s.films.push(Rc::downgrade(&f));
-        f
-    }
-    /// Is it of this screen? Not after that was turned.
-    pub fn fits(&self, vm: &Vm) -> bool { self.of == (vm.ext.fw.screen.w, vm.ext.fw.screen.h) }
-    /// Is there a picture that he can take? If not, it is worth to ask again at that time (ns; 0: now, the compositor has something to do that it did not have before). `again`: he
-    /// takes the last one once more; `still`: after so long he does so anyway.
-    pub fn due(&mut self, vm: &mut Vm, again: bool, still: u64) -> Result<(), u64> {
-        let (now, was) = (vm.host.now(), vm.ext.fw.rt_at);
-        if now < self.next { return Err(self.next); }
-        self.want = true;
-        let whole = self.miss.is_empty();
-        // (as long as there is no window it has nothing to show him, and it looks by itself when one comes)
-        if !whole && !vm.ext.fw.stack.is_empty() { rt_schedule(vm); }
-        let later = self.last.map_or(u64::MAX, |t| t.saturating_add(still));
-        if self.new || self.last.is_some() && (again || whole && self.e.rough() || now >= later) { return Ok(()); }
-        Err(if vm.ext.fw.rt_at != was { 0 } else { later })
-    }
-    /// The next picture, of about so many bytes, and whether it needs none before it, as was asked for (`key`) or because it is the first one. Another one comes after `pace`,
-    /// and not before the app had at least as much of the time as this takes: both have the same thread.
-    pub fn take(&mut self, vm: &mut Vm, key: bool, room: usize, pace: u64) -> (bool, Vec<u8>) {
-        let (now, key) = (vm.host.now(), key || self.last.is_none());
-        let d = self.e.next(key, room);
-        (self.new, self.last, self.next) = (false, Some(now), now + pace.max(2 * (self.cost + vm.host.now() - now)));
-        (key, d)
-    }
-}
 /// Everybody who films hears what has changed, and who waits for his next picture gets it: what somebody would see who takes a picture of the screen. Returns whether anybody did.
 fn film(vm: &mut Vm, vis: &[Vis], new: &Plan) -> bool {
     let mut any = false;
     vm.ext.fw.screen.films.retain(|f| f.strong_count() > 0);
     let secret: Vec<u64> = vis.iter().filter(|v| v.secret()).map(|v| v.s.borrow().id).collect();
     let open = open(vis);
+    let none = vis.iter().all(|v| v.s.borrow().ghost);
     for f in vm.ext.fw.screen.films.clone() {
         let Some(f) = f.upgrade() else { continue };
         let mut f = f.borrow_mut();
-        let f = &mut *f;
         if !f.fits(vm) { continue; }
-        // (nothing else has to change for that)
-        if f.secret != secret { f.secret.clone_from(&secret); f.miss = vec![IRect::new(0, 0, f.of.0, f.of.1)]; }
-        f.miss.extend(new.paint.iter().chain(&new.copy));
-        f.miss = few(std::mem::take(&mut f.miss));
-        if !new.copy.is_empty() && f.all.is_empty() { f.e.moved(new.v.0, new.v.1); }
-        if !f.want || f.miss.is_empty() || vis.is_empty() { continue; }
-        let from = crate::gl::show::now();
-        let (miss, (w, h)) = (std::mem::take(&mut f.miss), f.size);
-        let grid = |r: &IRect| IRect::new(r.l & !15, r.t & !15, (r.r + 15 & !15).min(w), (r.b + 15 & !15).min(h));
-        if f.all.is_empty() {
-            bands(vm, open.as_deref().unwrap_or(vis), &few(miss.iter().map(grid).collect()), Fmt::Rgba, &mut |_, _, r, px, stride, _| f.e.put(r.l as usize, r.t as usize, r.w() as usize, r.h() as usize, px, stride));
-        } else {
-            let ((sw, sh), at) = (f.of, f.at);
-            bands(vm, open.as_deref().unwrap_or(vis), &miss, Fmt::Rgba, &mut |_, _, r, px, stride, _| {
-                for (y, l) in (r.t..r.b).zip(px.chunks(stride)) { for (a, b) in f.all[(y * sw + r.l) as usize..].iter_mut().zip(l[..r.w() as usize * 4].chunks_exact(4)) { *a = u32::from_le_bytes(b.try_into().unwrap()); } }
-            });
-            let there = |r: &IRect| grid(&IRect::new(at.l + r.l * at.w() / sw - 1, at.t + r.t * at.h() / sh - 1, at.l + r.r * at.w() / sw + 2, at.t + r.b * at.h() / sh + 2).sect(&at));
-            for r in few(miss.iter().map(there).collect()) {
-                let (i, long) = (r.sect(&at), r.w() as usize * 4);
-                let mut px = vec![0; long * r.h() as usize];
-                let part = shrink(&f.all, f.of, (at.w(), at.h()), &IRect::new(i.l - at.l, i.t - at.t, i.r - at.l, i.b - at.t));
-                for (to, from) in px.chunks_mut(long).skip((i.t - r.t) as usize).zip(part.chunks(i.w() as usize * 4)) { to[(i.l - r.l) as usize * 4..][..from.len()].copy_from_slice(from); }
-                f.e.put(r.l as usize, r.t as usize, r.w() as usize, r.h() as usize, &px, long);
-            }
-        }
-        (any, f.want, f.new) = (true, false, true);
-        f.cost = crate::gl::show::now() - from;
+        f.hears(new, &secret);
+        if none { continue; }
+        any |= f.paint(vm, |vm, parts, at, stride| onto(vm, open.as_deref().unwrap_or(vis), parts, at, stride, false));
     }
     any
-}
-/// A part of a picture that is made smaller: each pixel is the mean of those in its place. Red comes first.
-fn shrink(px: &[u32], (sw, sh): (i32, i32), (w, h): (i32, i32), part: &IRect) -> Vec<u8> {
-    let from = |i: i32, all: i32, n: i32| { let a = i * all / n; a as usize..((i + 1) * all / n).max(a + 1) as usize };
-    let mut o = Vec::with_capacity(part.w() as usize * part.h() as usize * 4);
-    for y in part.t..part.b {
-        for x in part.l..part.r {
-            let (lines, dots) = (from(y, sh, h), from(x, sw, w));
-            let n = (lines.len() * dots.len()) as u32;
-            let mut c = [0u32; 3];
-            for l in lines { for p in &px[l * sw as usize..][dots.clone()] { for (i, c) in c.iter_mut().enumerate() { *c += p >> (8 * i) & 255; } } }
-            o.extend(c.map(|c| ((c + n / 2) / n) as u8));
-            o.push(255);
-        }
-    }
-    o
 }
 
 /// Ask for a compositor pass at the next frame.
@@ -417,8 +342,7 @@ pub fn compose(vm: &mut Vm) -> bool {
         }
         vm.ext.fw.ledger.add(COPY, a);
         let (a, a0) = (ticks(), crate::gl::show::now());
-        let l: Option<Vec<Sheet>> = if vm.ext.fw.crew.wanted(size(&new.paint)) { new.paint.iter().map(|r| Sheet::of(vm, &vis, r)).collect() } else { None };
-        ink(vm, &vis, &new.paint, l.as_ref().map(|l| l.iter().collect::<Vec<_>>()).as_deref(), s.to, s.stride, fmt, s.turned);
+        onto(vm, &vis, &new.paint, s.to, s.stride, s.turned);
         let l = &mut vm.ext.fw.ledger;
         l.add(PAINT, a);
         inked += crate::gl::show::now() - a0;
@@ -729,6 +653,11 @@ fn together(vm: &mut Vm, parts: &[(&Sheet, IRect)], at: *mut u8, stride: usize, 
         if any { work.fetch_add(crate::gl::show::now() - t0, Relaxed); }
     });
     work.into_inner()
+}
+/// Paint these parts into memory that has all of the screen.
+fn onto(vm: &mut Vm, vis: &[Vis], parts: &[IRect], at: *mut u8, stride: usize, turned: bool) {
+    let l: Option<Vec<Sheet>> = if vm.ext.fw.crew.wanted(parts.iter().map(|r| r.w() as u64 * r.h() as u64).sum()) { parts.iter().map(|r| Sheet::of(vm, vis, r)).collect() } else { None };
+    ink(vm, vis, parts, l.as_ref().map(|l| l.iter().collect::<Vec<_>>()).as_deref(), at, stride, Fmt::Rgba, turned);
 }
 /// Paint these parts of the screen, `at` is where its corner would be. `sheets`: they are written down already
 fn ink(vm: &mut Vm, vis: &[Vis], parts: &[IRect], sheets: Option<&[&Sheet]>, at: *mut u8, stride: usize, fmt: Fmt, turned: bool) {
@@ -1242,19 +1171,4 @@ pub fn register(n: &mut Nats) {
     }
     n.n("nativeGetMatrix", |vm, a| { let m = cm(cam(vm, a.r(0))); let w = m.0[8]; let mut m = m; if w != 0. { for v in m.0.iter_mut() { *v /= w; } } *mx(a.j(1)) = m; Ok(0) });
     n.n("nativeApplyToCanvas", |vm, a| { let m = cm(cam(vm, a.r(0))); cv(a.j(1)).emit(Op::Concat(Box::new(m))); Ok(0) });
-}
-#[cfg(test)]
-mod tests {
-    use super::*;
-    /// A film that is smaller than the screen: each of its pixels is the mean of those in its place, and a part of it is what the whole has there.
-    #[test]
-    fn smaller() {
-        let px: Vec<u32> = (0..12 * 8).map(|i: u32| (i % 12 * 20) | (i / 12 * 30) << 8 | 0xff40_0000).collect();
-        let whole = shrink(&px, (12, 8), (6, 4), &IRect::new(0, 0, 6, 4));
-        for y in 0..4usize { for x in 0..6usize { assert_eq!(whole[(y * 6 + x) * 4..][..4], [(x * 40 + 10) as u8, (y * 60 + 15) as u8, 0x40, 255], "{x} {y}"); } }
-        let part = shrink(&px, (12, 8), (6, 4), &IRect::new(2, 1, 5, 3));
-        for y in 0..2 { assert_eq!(part[y * 12..][..12], whole[((y + 1) * 6 + 2) * 4..][..12]); }
-        // sizes that do not go into each other: nothing is left out and nothing is read that is not there
-        for (w, h) in [(5, 3), (12, 8), (7, 8), (13, 9), (1, 1)] { let s = shrink(&px, (12, 8), (w, h), &IRect::new(0, 0, w, h)); assert_eq!(s.len(), (w * h * 4) as usize); assert!(s.chunks(4).all(|p| p[2] == 0x40 && p[3] == 255)); }
-    }
 }

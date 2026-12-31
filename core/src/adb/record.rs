@@ -2,7 +2,7 @@
 //! place of this process.
 use super::sh::{Fds, Node, Part, Sh};
 use super::*;
-use crate::fw::view::Film;
+use crate::fw::lab::{Film, Shot, Wish};
 use crate::gfx::geom::IRect;
 
 const HELP: &str = "Usage: screenrecord [options] FILE
@@ -13,9 +13,9 @@ Films the screen into an MP4 file, until it is told to stop (Ctrl-C, kill -2) or
 --bit-rate BITS       in a second, at most, e.g. 4M (default: 20M)
 --time-limit SECONDS  at most and by default 180
 --verbose, --help";
-/// At least so long from one picture to the next (ns), and after so long there is one that needs none before it (ms)
-const PACE: u64 = 33_000_000;
-const KEY: u32 = 10_000;
+/// At least so long from one picture to the next, and after so long there is one that needs none before it (ns)
+const PACE: u64 = 1_000_000_000 / 60;
+const KEY: u64 = 10_000_000_000;
 /// How the file begins: what it is, and at MDAT the part with the pictures. How long that is stands there at the end.
 const HEAD: &[u8; 32] = b"\0\0\0\x18ftypmp42\0\0\0\0isommp42\0\0\0\0mdat";
 const MDAT: u64 = 24;
@@ -54,36 +54,46 @@ pub async fn run(sh: &Sh, a: &[String], fd: &Fds) -> i32 {
     }
     cx.0.real.set(true);
     let limit = o.limit as u64 * 1_000_000_000;
-    let mut film = Film::new(cx.vm(), size, place(screen(), size));
+    let wish = |size| Wish { size, at: place(screen(), size), room: o.rate as usize / 8 / 60, pace: PACE, keys: KEY };
+    let mut film = Film::new(cx.vm(), wish(size));
     let mut r = put(&f, 0, HEAD);
-    while r.is_ok() {
-        let go = cx.until(|| {
-            let (vm, any) = (cx.vm(), !reel.sizes.is_empty());
-            let end = if any { t0 + limit } else { u64::MAX };
-            // (nobody can look at a film without a picture)
-            if cx.leaving() || any && (cx.0.hits.get() != 0 || vm.host.now() >= end || at >= MOST) { return Some(false); }
-            // the device was turned
-            if !film.borrow().fits(vm) { film = Film::new(vm, size, place(screen(), size)); }
-            match film.borrow_mut().due(vm, false, u64::MAX) { Ok(()) => Some(true), Err(at) => { cx.again(at.min(end)); None } }
-        }).await;
-        if !go { break; }
-        let now = cx.vm().host.now();
-        if reel.sizes.is_empty() { t0 = now; }
-        let ms = ((now.saturating_sub(t0) / 1_000_000) as u32).max(reel.times.last().map_or(0, |t| t + 1));
-        let (key, mut d) = film.borrow_mut().take(cx.vm(), reel.keys.last().is_none_or(|k| ms - reel.times[*k as usize - 1] >= KEY), o.rate as usize / 8 / 30, PACE);
+    fn write_shot(f: &File, reel: &mut Reel, at: &mut u64, t0: &mut u64, s: Shot) -> Result<(), i32> {
+        let Shot { mut d, at: then, key } = s;
+        if reel.sizes.is_empty() { *t0 = then; }
+        let ms = ((then.saturating_sub(*t0) / 1_000_000) as u32).max(reel.times.last().map_or(0, |t| t + 1));
         // in a stream it begins with a mark, and here with its length
         let n = d.len() as u32;
         d[..4].copy_from_slice(&(n - 4).to_be_bytes());
-        r = put(&f, at, &d);
-        if r.is_err() { break; }
-        at += n as u64;
+        put(f, *at, &d)?;
+        *at += n as u64;
         reel.sizes.push(n);
         reel.times.push(ms);
         if key { reel.keys.push(reel.sizes.len() as u32); }
+        Ok(())
     }
+    while r.is_ok() {
+        let mut turned = vec![];
+        let go = cx.until(|| {
+            let (vm, any) = (cx.vm(), !reel.sizes.is_empty());
+            let end = if any { t0 + limit } else { u64::MAX };
+            if cx.leaving() { return Some(None); }
+            // the device was turned: keep whatever the old lab already has
+            if !film.borrow().fits(vm) { turned = film.borrow_mut().finish(); film = Film::new(vm, wish(size)); if !turned.is_empty() { return Some(None); } }
+            let mut f = film.borrow_mut();
+            // (nobody can look at a film without a picture; and what has been painted already is still a part of it)
+            f.open = !(any && (cx.0.hits.get() != 0 || vm.host.now() >= end || at >= MOST));
+            if !f.open && f.idle() { return Some(None); }
+            match f.next(vm, false, u64::MAX) { Ok(s) => Some(Some(s)), Err(at) => { cx.again(if f.open { at.min(end) } else { at }); None } }
+        }).await;
+        if !turned.is_empty() { for s in turned { r = write_shot(&f, &mut reel, &mut at, &mut t0, s); if r.is_err() { break; } } continue; }
+        let Some(s) = go else { break };
+        r = write_shot(&f, &mut reel, &mut at, &mut t0, s);
+    }
+    // flush any pictures that were already painted before leaving
+    if r.is_ok() && cx.leaving() { for s in film.borrow_mut().finish() { r = write_shot(&f, &mut reel, &mut at, &mut t0, s); if r.is_err() { break; } } }
     let end = cx.vm().host.now().saturating_sub(t0).min(limit) / 1_000_000;
     // (what there is can be seen, also if there was no room for more)
-    let r = r.and(put(&f, at, &reel.moov(size, &film.borrow().e.head(), end as u32))).and(put(&f, MDAT, &((at - MDAT) as u32).to_be_bytes()));
+    let r = r.and(put(&f, at, &reel.moov(size, &film.borrow().head, end as u32))).and(put(&f, MDAT, &((at - MDAT) as u32).to_be_bytes()));
     f.close();
     if let Err(e) = r { return say(1, format!("Unable to write '{}': {}", o.file, strerror(e))).await; }
     if !cx.leaving() || cx.0.hits.get() != 0 { return 0; }

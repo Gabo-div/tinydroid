@@ -56,6 +56,13 @@ fn span(i: i32, from: i32, to: i32) -> Span {
     while first as u32 + mid as u32 * (n as u32 - 2) > 256 { mid -= 1; }
     Span { at: l as u32, n, first, mid, last: 256 - first - mid * (n - 2) }
 }
+/// The same without any pixel that is shared out: each belongs to one column (where a picture grows, to several), and an edge between two of them stays one.
+fn sharp(i: i32, from: i32, to: i32) -> Span {
+    let at = |i: i32| (i as i64 * from as i64 / to as i64) as u32;
+    let n = at(i + 1).saturating_sub(at(i)).max(1) as u16;
+    if n == 1 { return Span { at: at(i), n, first: 256, mid: 0, last: 0 }; }
+    Span { at: at(i), n, first: 256 / n, mid: 256 / n, last: 256 - 256 / n * (n - 1) }
+}
 #[inline(always)]
 fn times(p: u32, k: u32) -> (u32, u32) { ((p & 0xff_00ff) * k, (p >> 8 & 0xff_00ff) * k) }
 #[inline(always)]
@@ -64,16 +71,27 @@ fn whole(a: u32, b: u32) -> u32 { (a + 0x80_0080) >> 8 & 0xff_00ff | (b + 0x80_0
 /// Bytes that a picture `to` wide needs
 pub fn room(to: i32) -> usize { to.max(0) as usize * (std::mem::size_of::<Span>() + 4 * 4) }
 /// Which size the numbers in the memory are for
-pub struct Fit { key: (i32, i32, usize) }
+pub struct Fit { key: (i32, i32, usize), span: fn(i32, i32, i32) -> Span }
 impl Fit {
-    pub const fn new() -> Fit { Fit { key: (0, 0, 0) } }
+    /// As even as it can be: every pixel of the device counts as much as any other.
+    pub const fn new() -> Fit { Fit { key: (0, 0, 0), span } }
+    /// As sharp as it can be: `sharp`
+    pub const fn sharp() -> Fit { Fit { key: (0, 0, 0), span: sharp } }
     /// Part `r` (left, top, right, bottom) of the picture in its new size. `px`: the one of the device, `step` bytes a line; `out`: where the part goes, `pace` bytes a line;
     /// `mem`: `room` bytes that stay the same from one call to the next, at a multiple of four.
     pub unsafe fn draw(&mut self, mem: *mut u8, px: *const u8, step: usize, from: (i32, i32), to: (i32, i32), r: [i32; 4], out: *mut u8, pace: usize) {
         if from.0 <= 0 || from.1 <= 0 || r[0] >= r[2] || r[1] >= r[3] { return; }
         let all = to.0 as usize;
         let xs = mem as *mut Span;
-        if self.key != (from.0, to.0, mem as usize) { self.key = (from.0, to.0, mem as usize); for x in 0..to.0 { xs.add(x as usize).write(span(x, from.0, to.0)); } }
+        if self.key != (from.0, to.0, mem as usize) {
+            self.key = (from.0, to.0, mem as usize);
+            for x in 0..to.0 {
+                let mut s = (self.span)(x, from.0, to.0);
+                // (`across` is quick where all of them take two, and one of those may count for nothing)
+                if s.n == 1 && from.0 > 1 { s = if s.at + 1 < from.0 as u32 { Span { n: 2, ..s } } else { Span { at: s.at - 1, n: 2, first: 0, mid: 0, last: 256 } }; }
+                xs.add(x as usize).write(s);
+            }
+        }
         let xs = std::slice::from_raw_parts(xs.add(r[0] as usize), (r[2] - r[0]) as usize);
         let w = xs.len();
         // two lines of the device in their new width (neighbours, so one lies at an even number and one at an odd one), and the sum of a line of the window
@@ -83,7 +101,7 @@ impl Fit {
         let mut have = [u32::MAX; 2];
         let mut line = |l: u32| -> &[u32] { let k = (l & 1) as usize; if have[k] != l { across(std::slice::from_raw_parts(px.add(l as usize * step) as *const u32, from.0 as usize), xs, row(k)); have[k] = l; } row(k) };
         for y in r[1]..r[3] {
-            let s = span(y, from.1, to.1);
+            let s = (self.span)(y, from.1, to.1);
             let o = std::slice::from_raw_parts_mut(out.add((y - r[1]) as usize * pace) as *mut u32, w);
             match s.n {
                 1 => o.copy_from_slice(line(s.at)),
@@ -147,7 +165,33 @@ fn done(sum: &[u32], o: &mut [u32]) {
     }
     while i < n { o[i] = whole(sum[i * 2], sum[i * 2 + 1]); i += 1; }
 }
+/// A line of the device in its new width
 fn across(s: &[u32], xs: &[Span], row: &mut [u32]) {
+    let n = xs.len().min(row.len());
+    let mut i = 0;
+    // most sizes that a picture really gets take two pixels for one
+    #[cfg(target_arch = "x86_64")]
+    unsafe {
+        use std::arch::x86_64::*;
+        let (z, half) = (_mm_setzero_si128(), _mm_set1_epi32(128));
+        // red of both, green of both.. each with its share
+        let one = |x: &Span| {
+            let two = _mm_loadl_epi64(s[x.at as usize..x.at as usize + 2].as_ptr() as *const __m128i);
+            let pairs = _mm_unpacklo_epi8(_mm_unpacklo_epi8(two, _mm_srli_si128::<4>(two)), z);
+            _mm_srli_epi32::<8>(_mm_add_epi32(_mm_madd_epi16(pairs, _mm_set1_epi32(x.last as i32 * 65536 | x.first as i32)), half))
+        };
+        while i + 4 <= n {
+            let x: &[Span; 4] = xs[i..i + 4].try_into().unwrap();
+            if x.iter().any(|x| x.n != 2) { plain(s, x, &mut row[i..i + 4]); } else {
+                let v = _mm_packus_epi16(_mm_packs_epi32(one(&x[0]), one(&x[1])), _mm_packs_epi32(one(&x[2]), one(&x[3])));
+                _mm_storeu_si128(row[i..i + 4].as_mut_ptr() as *mut __m128i, v);
+            }
+            i += 4;
+        }
+    }
+    plain(s, &xs[i..n], &mut row[i..n]);
+}
+fn plain(s: &[u32], xs: &[Span], row: &mut [u32]) {
     for (o, x) in row.iter_mut().zip(xs) {
         let at = x.at as usize;
         if x.n == 1 { *o = s[at]; continue; }
@@ -196,6 +240,36 @@ mod tests {
         let mut o = vec![0u32; w * h];
         unsafe { Fit::new().draw(mem.as_mut_ptr() as *mut u8, px.as_ptr() as *const u8, from.0 as usize * 4, from, to, r, o.as_mut_ptr() as *mut u8, w * 4); }
         o
+    }
+    /// Where no pixel is shared out, each one of the new picture is the mean of those in its place, and an edge between two of them stays one.
+    #[test]
+    fn whole_pixels() {
+        let mut next = dice();
+        for (from, to) in [((720, 41), (576, 33)), ((1280, 72), (720, 40)), ((40, 24), (40, 24)), ((41, 25), (13, 7)), ((7, 3), (12, 5)), ((1, 1), (3, 2))] {
+            let px: Vec<u32> = (0..from.0 * from.1).map(|_| next()).collect();
+            let mut mem = vec![0u32; room(to.0) / 4];
+            let mut o = vec![0u32; (to.0 * to.1) as usize];
+            unsafe { Fit::sharp().draw(mem.as_mut_ptr() as *mut u8, px.as_ptr() as *const u8, from.0 as usize * 4, from, to, [0, 0, to.0, to.1], o.as_mut_ptr() as *mut u8, to.0 as usize * 4); }
+            let of = |i: i32, from: i32, to: i32| i * from / to..((i + 1) * from / to).max(i * from / to + 1);
+            for y in 0..to.1 { for x in 0..to.0 { for c in 0..4 {
+                let l: Vec<u32> = of(y, from.1, to.1).flat_map(|y| of(x, from.0, to.0).map(move |x| (y * from.0 + x) as usize)).map(|i| px[i] >> (c * 8) & 255).collect();
+                let (is, want) = ((o[(y * to.0 + x) as usize] >> (c * 8) & 255) as f32, l.iter().sum::<u32>() as f32 / l.len() as f32);
+                assert!((is - want).abs() <= 1.5, "{from:?} to {to:?} at {x},{y}: {is}, not {want}");
+            } } }
+        }
+    }
+    /// Four at once are what each of them is alone.
+    #[test]
+    fn together() {
+        let mut next = dice();
+        for (from, to) in [(720, 576), (1080, 576), (40, 39), (40, 20), (40, 21), (41, 60), (7, 3)] {
+            let s: Vec<u32> = (0..from).map(|i| if i % 5 == 0 { u32::MAX } else { next() }).collect();
+            let xs: Vec<Span> = (0..to).map(|i| span(i, from, to)).collect();
+            let (mut a, mut b) = (vec![0; to as usize], vec![0; to as usize]);
+            across(&s, &xs, &mut a);
+            plain(&s, &xs, &mut b);
+            assert_eq!(a, b, "{from} to {to}");
+        }
     }
     /// One colour stays what it is; a part is the same as that part of the whole; half the size is the mean of four.
     #[test]

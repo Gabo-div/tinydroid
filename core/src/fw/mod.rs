@@ -15,6 +15,7 @@ pub mod graphics;
 pub mod ledger;
 pub mod input;
 pub mod keys;
+pub mod lab;
 pub mod os;
 pub mod pdf;
 pub mod pict;

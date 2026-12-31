@@ -72,6 +72,7 @@ The details are in [an architecture document](docs/architecture.md).
 - a device starts in containers and virtual machines as well;
 - `adb` and scripts can tap, type and read the views in every app;
 - tools such as the device panel of T3 Code [show the screen and use the apps](docs/usage.md#developing-with-adb);
+- films of the screen have up to 60 pictures a second, for these tools and for `screenrecord`, and the app does not wait for them;
 - [Maestro](https://maestro.dev) runs its flows, also from one app to another;
 - the Wi-Fi of the device can be turned off and on;
 - dialogs and menus fade or slide in and out, as on a phone;

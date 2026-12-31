@@ -1,7 +1,7 @@
 //! H.264 the other way round, for whoever films the screen (adb/scrcpy.rs, adb/record.rs): windows and text that stand still, or move as a whole. Constrained baseline, which
 //! every browser takes, without the filter between blocks. A picture takes about as many bytes as there is room for: if that is little it is coarse, and
 //! whatever is coarse is sent again with the next ones until it is sharp.
-use super::pixels::{add4, intra16, intra_chroma};
+use super::pixels::{add4, apart16, fetch_from, intra16, intra_chroma, Block, Out};
 use super::tables::*;
 
 /// Good enough to stay as it is, and the coarsest that is sent
@@ -9,6 +9,13 @@ const FINE: usize = 20;
 const COARSE: usize = 40;
 /// Of a macroblock: the decoder has something else there
 const NEW: u8 = 255;
+/// So many pixels at most something goes from one picture to the next, and so many ways there are for that
+const FAR: i32 = 160;
+const WAYS: usize = 3;
+/// How much there is to say about a macroblock that is nothing like what was there before
+const MUCH: usize = 17;
+/// Good enough for what moves. It is sent again when it stands still.
+const MOVING: usize = 32;
 const BX: [usize; 16] = [0, 1, 0, 1, 2, 3, 2, 3, 0, 1, 0, 1, 2, 3, 2, 3];
 const BY: [usize; 16] = [0, 0, 1, 1, 0, 0, 1, 1, 2, 2, 3, 3, 2, 2, 3, 3];
 
@@ -147,8 +154,9 @@ impl Encoder {
     pub fn head(&self) -> Vec<u8> {
         let n = self.mw * self.mh;
         let mut p = Pen::default();
-        // baseline that keeps to the rules of others, too; the level goes by the size
-        for v in [66, 0xe0, if n <= 3600 { 31 } else if n <= 8192 { 40 } else { 51 }] { p.u(8, v); }
+        // baseline that keeps to the rules of others, too; the level is the first one that has so many macroblocks 60 times a second
+        let level = [(1800, 31), (3600, 32), (4096, 40), (8704, 42), (9830, 50), (16384, 51)].iter().find(|l| n <= l.0).map_or(52, |l| l.1);
+        for v in [66, 0xe0, level] { p.u(8, v); }
         // numbers of 8 bits for pictures that are shown as they come, and need the one before
         for v in [0, 4, 2, 1] { p.ue(v); }
         p.u(1, 0);
@@ -203,12 +211,15 @@ impl Encoder {
     /// The next picture. `key`: it needs none before it. `room`: about so many bytes; if there is not much to say it takes less.
     pub fn next(&mut self, key: bool, room: usize) -> Vec<u8> {
         if key { self.q.fill(NEW); self.turn = !self.turn; self.num = 0; } else { self.num = (self.num + 1) & 255; }
-        let changed = self.q.iter().filter(|q| **q == NEW).count();
         let way = std::mem::take(&mut self.way);
-        let way = (!key && changed > 0 && way != (0, 0) && way.0.abs().max(way.1.abs()) < 512).then_some([way.0 as i16 * -4, way.1 as i16 * -4]);
-        if way.is_some() { for (o, r) in self.old.iter_mut().zip(&self.rec) { o.clone_from(r); } } else { self.old = Default::default(); }
+        let way = (way != (0, 0) && way.0.abs().max(way.1.abs()) < 512).then_some([way.0 as i16 * -4, way.1 as i16 * -4]);
+        let ways = if key { vec![] } else { self.ways(way) };
+        if ways.is_empty() { self.old = Default::default(); } else { for (o, r) in self.old.iter_mut().zip(&self.rec) { o.clone_from(r); } }
+        let from = if key { vec![] } else { self.origins(&ways) };
+        let much = |m: usize| if key { MUCH } else { 1 + from[m].1.min(4096) as usize / 256 };
+        let changed = (0..self.q.len()).filter(|m| self.q[*m] == NEW).map(much).sum::<usize>();
         let bits = room * 8;
-        let first = match bits / changed.max(1) { 0..=79 => 36, 80..=159 => 32, 160..=319 => 28, 320..=639 => 24, _ => FINE };
+        let first = match bits * MUCH / changed.max(1) { 0..=79 => 36, 80..=159 => 32, 160..=319 => 28, 320..=639 => 24, _ => FINE };
         let mut p = Pen::default();
         p.ue(0);
         p.ue(if key { 7 } else { 5 });
@@ -218,14 +229,15 @@ impl Encoder {
         p.se(first as i32 - 26);
         p.ue(1);
         // `said`: the quantiser that the decoder knows of. `spare`: what may go into that which is there already, but coarse
-        let (mut qp, mut said, mut skip, mut done, mut spare) = (first, first, 0, 0, bits.saturating_sub(changed * 200).max(bits / 8) as isize);
+        let (mut qp, mut said, mut skip, mut done, mut spare) = (first, first, 0, 0, bits.saturating_sub(changed * 200 / MUCH).max(bits / 8) as isize);
         for m in 0..self.q.len() {
             let (new, was) = (self.q[m] == NEW, p.bits());
             if new {
-                let (used, fair) = (was + spare.min(0).unsigned_abs(), bits / changed * done);
+                let (used, fair) = (was + spare.min(0).unsigned_abs(), bits * done / changed);
                 if used > fair + bits / 16 { qp = (qp + 1).min(COARSE); } else if used + bits / 16 < fair { qp = (qp - 1).max(first); }
-                done += 1;
-                self.one(&mut p, m, qp, &mut said, &mut skip, key, way);
+                done += much(m);
+                let q = if from.get(m).is_some_and(|f| f.0 != [0, 0]) { qp.max(MOVING) } else { qp };
+                self.one(&mut p, m, q, &mut said, &mut skip, key, from.get(m).copied());
             } else if self.q[m] as usize > FINE && spare > 0 {
                 self.one(&mut p, m, FINE, &mut said, &mut skip, key, None);
                 spare -= (p.bits() - was) as isize;
@@ -233,6 +245,76 @@ impl Encoder {
         }
         if skip > 0 { p.ue(skip); }
         p.unit(if key { 0x65 } else { 0x41 })
+    }
+    /// What a macroblock looked like that has come this way (in quarters of a pixel), and how far that is from what it is like now
+    fn came(&self, m: usize, v: [i16; 2], to: &mut Block) -> u32 {
+        let (st, x, y) = (self.mw * 16, (m % self.mw * 16) as i32, (m / self.mw * 16) as i32);
+        fetch_from(&mut Out { d: to, o: 0, st: 16 }, &self.rec[0], st, (st, self.mh * 16), true, x, y, v, 16, 16);
+        apart16(&self.cur[m], 16, to, 16, u32::MAX)
+    }
+    /// Which ways has what is new come? Some macroblocks that are easy to recognize look for themselves in the picture before, up and down and to both sides. Where several of them
+    /// have come from is worth a look for all the others. `hint`: somebody says that it is this way
+    fn ways(&self, hint: Option<[i16; 2]>) -> Vec<[i16; 2]> {
+        let (st, high) = (self.mw * 16, self.mh as i32 * 16);
+        let new: Vec<usize> = (0..self.q.len()).filter(|m| self.q[*m] == NEW).collect();
+        let place = |m: usize| ((m % self.mw * 16) as i32, (m / self.mw * 16) as i32);
+        let easy = |m: usize| {
+            let t = &self.cur[m];
+            let step = |by: usize| t[..256 - by].iter().zip(&t[by..256]).map(|(a, b)| a.abs_diff(*b) as u32).sum::<u32>();
+            step(1) > 512 && step(16) > 512
+        };
+        let mut found: Vec<((i32, i32), Vec<usize>)> = vec![];
+        for m in new.iter().copied().step_by((new.len() / 128).max(1)).filter(|m| easy(*m)).take(32) {
+            let (x, y) = place(m);
+            let old = |dx: i32, dy: i32, most: u32| {
+                let (x, y) = (x + dx, y + dy);
+                if x < 0 || y < 0 || x + 16 > st as i32 || y + 16 > high { return most; }
+                apart16(&self.cur[m], 16, &self.rec[0][y as usize * st + x as usize..], st, most)
+            };
+            // (it need not be the same pixels: half of one makes a difference)
+            let mut best = (old(0, 0, u32::MAX) / 2, (0, 0));
+            for d in 1..=FAR { for v in [(d, 0), (-d, 0), (0, d), (0, -d)] { let c = old(v.0, v.1, best.0); if c < best.0 { best = (c, v); } } }
+            while best.1 != (0, 0) {
+                let at = best.1;
+                for v in [(1, 0), (-1, 0), (0, 1), (0, -1)] { let c = old(at.0 + v.0, at.1 + v.1, best.0); if c < best.0 { best = (c, (at.0 + v.0, at.1 + v.1)); } }
+                if best.1 == at { break; }
+            }
+            if best.1 == (0, 0) { continue; }
+            match found.iter_mut().find(|f| (f.0.0 - best.1.0).abs().max((f.0.1 - best.1.1).abs()) < 2) { Some(f) => f.1.push(m), None => found.push((best.1, vec![m])) }
+        }
+        found.sort_by_key(|f| std::cmp::Reverse(f.1.len()));
+        let mut t = [0; 256];
+        let mut all: Vec<[i16; 2]> = hint.into_iter().collect();
+        for (v, who) in found.into_iter().take_while(|f| f.1.len() > 1).take(WAYS) {
+            let mut v = [v.0 as i16 * 4, v.1 as i16 * 4];
+            for k in [0, 1] {
+                if v[k] == 0 { continue; }
+                let mut far = |q: i16| { let mut v = v; v[k] += q; who.iter().take(6).map(|m| self.came(*m, v, &mut t)).sum::<u32>() };
+                v[k] += (-5..=5).min_by_key(|q| (far(*q), q.abs())).unwrap();
+            }
+            if !all.contains(&v) { all.push(v); }
+        }
+        all
+    }
+    /// Where each of the new macroblocks comes from: its own place, or the way that it has come, and how much else it is now
+    fn origins(&self, ways: &[[i16; 2]]) -> Vec<([i16; 2], u32)> {
+        let st = self.mw * 16;
+        let mut l = vec![([0i16; 2], 0u32); self.q.len()];
+        let mut t = [0; 256];
+        for m in 0..self.q.len() {
+            if self.q[m] != NEW { continue; }
+            // what is near has mostly come from the same place, and then there is nothing to say about it
+            let near = [if m % self.mw > 0 { l[m - 1].0 } else { [0; 2] }, if m >= self.mw { l[m - self.mw].0 } else { [0; 2] }];
+            let mut best = ([0; 2], u32::MAX);
+            for v in near.iter().chain([&[0; 2]]).chain(ways) {
+                if best.1 < 128 { break; }
+                if *v == best.0 && best.1 != u32::MAX { continue; }
+                let c = if *v == [0; 2] { let o = (m / self.mw * st + m % self.mw) * 16; apart16(&self.cur[m], 16, &self.rec[0][o..], st, best.1) } else { self.came(m, *v, &mut t) } + if near.contains(v) { 4 } else { 64 };
+                if c < best.1 { best = (*v, c); }
+            }
+            l[m] = best;
+        }
+        l
     }
     /// The vector that is expected here (8.4.1.3), and the one of a macroblock without a word (8.4.1.1)
     fn expected(&self, m: usize) -> ([i16; 2], [i16; 2]) {
@@ -269,24 +351,13 @@ impl Encoder {
     }
     /// A macroblock that has something to say
     #[allow(clippy::too_many_arguments)]
-    fn one(&mut self, p: &mut Pen, m: usize, qp: usize, said: &mut usize, skip: &mut u32, key: bool, way: Option<[i16; 2]>) {
+    fn one(&mut self, p: &mut Pen, m: usize, qp: usize, said: &mut usize, skip: &mut u32, key: bool, from: Option<([i16; 2], u32)>) {
         let (x, y, st, sc) = (m % self.mw, m / self.mw, self.mw * 16, self.mw * 8);
         let (o, oc, left, above) = ((y * st + x) * 16, (y * sc + x) * 8, x > 0, y > 0);
         let (t, new) = (self.cur[m], self.q[m] == NEW);
         let dear = 1u32 << (qp / 6) >> 2;
         self.q[m] = qp as u8;
-        // where it can come from: the same place, or the one from which everything has moved
-        let (mut from, mut cost) = ([0, 0], u32::MAX);
-        if !key {
-            cost = apart::<16>(&t, 16, &self.rec[0][o..], st);
-            if let Some(v) = way {
-                let (fx, fy) = (x as i32 * 16 + v[0] as i32 / 4, y as i32 * 16 + v[1] as i32 / 4);
-                if fx >= 0 && fy >= 0 && fx + 16 <= st as i32 && fy + 16 <= self.mh as i32 * 16 {
-                    let c = apart::<16>(&t, 16, &self.old[0][fy as usize * st + fx as usize..], st) + dear * if self.expected(m).1 == v { 1 } else { 16 };
-                    if c < cost { (from, cost) = (v, c); }
-                }
-            }
-        }
+        let (from, mut cost) = if key { ([0, 0], u32::MAX) } else { from.unwrap_or(([0, 0], 0)) };
         let mut mode = None;
         // (on the average two steps of brightness away from each other)
         if key || new && cost > 512 {
@@ -310,7 +381,13 @@ impl Encoder {
                 let c = if k == 255 { u32::MAX } else { (0..2).map(|i| apart::<8>(&t[256 + i * 64..], 8, &self.rec[i + 1][oc..], sc)).sum() };
                 if c < best { (best, shade) = (c, k); }
             }
-        } else if from != [0, 0] { self.fetch(x, y, from); }
+        } else if from != [0, 0] {
+            for i in 0..3 {
+                let k = if i == 0 { 1 } else { 2 };
+                let (n, st) = (16 / k, st / k);
+                fetch_from(&mut Out { d: &mut self.rec[i], o: if i == 0 { o } else { oc }, st }, &self.old[i], st, (st, self.mh * n), i == 0, (x * n) as i32, (y * n) as i32, from, n, n);
+            }
+        }
         // brightness
         let q = &QUANT[qp];
         let (mut lev, mut dc, mut set) = ([[0i16; 16]; 24], [0i32; 16], 0u32);
@@ -386,26 +463,6 @@ impl Encoder {
         if deep > 0 { for h in &hue { p.block(3, h); } }
         if deep == 2 { for b in 16..24 { self.nz[m][b] = p.block(self.class(m, b), &lev[b][1..]); } }
     }
-    /// What is somewhere else in the picture before; brightness goes by whole pixels only
-    fn fetch(&mut self, x: usize, y: usize, v: [i16; 2]) {
-        let (st, sc) = (self.mw * 16, self.mw * 8);
-        let from = ((y * 16) as i32 + v[1] as i32 / 4) as usize * st + ((x * 16) as i32 + v[0] as i32 / 4) as usize;
-        for k in 0..16 { self.rec[0][(y * 16 + k) * st + x * 16..][..16].copy_from_slice(&self.old[0][from + k * st..][..16]); }
-        let (fx, fy) = ((v[0] & 7) as u16, (v[1] & 7) as u16);
-        let (cx, cy) = (((x * 8) as i32 + (v[0] >> 3) as i32) as usize, ((y * 8) as i32 + (v[1] >> 3) as i32) as usize);
-        let k = [(8 - fx) * (8 - fy), fx * (8 - fy), (8 - fx) * fy, fx * fy];
-        for i in 1..3 {
-            // (at the edge the last pixel goes on)
-            let line = |y: usize| -> [u16; 9] { let l = &self.old[i][y.min(self.mh * 8 - 1) * sc + cx..]; let mut r = [l[7] as u16; 9]; for (a, b) in r.iter_mut().zip(&l[..(sc - cx).min(9)]) { *a = *b as u16; } r };
-            let mut a = line(cy);
-            for j in 0..8 {
-                let b = line(cy + j + 1);
-                let to = &mut self.rec[i][(y * 8 + j) * sc + x * 8..][..8];
-                for x in 0..8 { to[x] = ((k[0] * a[x] + k[1] * a[x + 1] + k[2] * b[x] + k[3] * b[x + 1] + 32) >> 6) as u8; }
-                a = b;
-            }
-        }
-    }
 }
 
 #[cfg(test)]
@@ -465,6 +522,15 @@ mod tests {
             10. * (255. * 255. / (e / (self.w * self.h) as f64).max(1e-9)).log10()
         }
     }
+    /// A decoder goes by the level: it has to be one that has pictures of this size 60 times a second. (Of the standard, table A-1: so many macroblocks at most in a second, and in a picture)
+    #[test]
+    fn what_a_decoder_has_to_do() {
+        const MOST: [(u8, usize, usize); 7] = [(31, 108_000, 3600), (32, 216_000, 5120), (40, 245_760, 8192), (42, 522_240, 8704), (50, 589_824, 22_080), (51, 983_040, 36_864), (52, 2_073_600, 36_864)];
+        for (w, h) in [(360usize, 640usize), (576, 1280), (720, 1280), (768, 1344), (720, 1600), (1080, 1920), (1200, 1920), (1440, 2560), (1440, 3200), (2160, 3840)] {
+            let n = w.div_ceil(16) * h.div_ceil(16);
+            assert_eq!(Encoder::new(w, h).head()[7], MOST.iter().find(|m| n * 60 <= m.1 && n <= m.2).unwrap().0, "{w} x {h}");
+        }
+    }
     /// Every size, also one that ends within a macroblock, and it gets as good as it looks
     #[test]
     fn a_screen_with_text() {
@@ -522,6 +588,35 @@ mod tests {
             let n = s.shoot(false, 60_000);
             assert!(n * 5 < whole, "{by}: {n} of {whole} bytes");
         }
+        s.settle();
+        assert!(s.like() > 40.);
+        s.seen();
+    }
+    /// One page goes over another one, which goes away more slowly and gets darker: nobody says how far, and it is no whole number of pixels either. That is not sent again.
+    #[test]
+    fn a_page_that_comes_in() {
+        let (w, h) = (270, 480);
+        let mut d = Dice(5);
+        let mut page = |c: u32| { let mut s = Set::new(w, h); s.fill(0, 0, w, h, c); s.fill(0, 0, w, 40, c ^ 0x20_4060); s.text(&mut d, 8, 8, w - 24, h - 40); s.px };
+        let (a, b) = (page(0xffff_ffff), page(0xffe0_f0ff));
+        // (between two pixels a point has something of both)
+        let at = |p: &[u32], x: f32, y: usize| { let x = x.clamp(0., w as f32 - 1.001); let (i, k) = (x as usize, x.fract()); let c = |s: u32| { let v = |i: usize| (p[y * w + i] >> s & 255) as f32; (v(i) * (1. - k) + v(i + 1) * k + 0.5) as u32 }; c(0) | c(8) << 8 | c(16) << 16 | 0xff00_0000 };
+        let mut s = Set::new(w, h);
+        s.px.clone_from(&a);
+        s.show(0, 0, w, h);
+        let whole = s.shoot(true, 60_000);
+        s.settle();
+        // it is there already, but for the last steps: what is new on the way is another matter
+        let show = |s: &mut Set, left: f32| {
+            for y in 0..h { for x in 0..w { let x_ = x as f32; s.px[y * w + x] = if x_ >= left { at(&b, x_ - left, y) } else { at(&a, x_ + (w as f32 - left) * 0.25, y) }; } }
+            s.show(0, 0, w, h);
+        };
+        show(&mut s, 150.);
+        s.shoot(false, 60_000);
+        s.settle();
+        let mut sent = 0;
+        for k in 1..=10 { show(&mut s, 150. - k as f32 * 8.25); sent += s.shoot(false, 60_000); assert!(s.like() > 30., "{k}: {} dB", s.like()); }
+        assert!(sent < whole * 3 / 2, "ten pictures have {sent} bytes, the whole page {whole}");
         s.settle();
         assert!(s.like() > 40.);
         s.seen();

@@ -1210,13 +1210,13 @@ fn others(_: &str) {
     yes(ok, "the clipboard can be opened".into());
 }
 /// What signing in needs: something that only this user can open, and a name for addresses that the browser hands to us. Both are gone afterwards.
-fn keys(_: &str) {
+fn keys(dir: &str) {
     let s = super::seal(b"private");
     yes(s.as_ref().is_some_and(|s| !s.windows(7).any(|w| w == b"private") && super::unseal(s).as_deref() == Some(b"private")), "keys of accounts can be sealed for this user of Windows".into());
     let n = ["tinydroid.test.address".to_string()];
-    let got = super::link::claim(&n, &["tinydroid.exe".into()]);
+    let got = super::link::claim(dir, &n, &["tinydroid.exe".into()]);
     let there = super::link::ours(&n[0]);
-    super::link::release(&n);
+    super::link::release(dir, &n);
     yes(got == n && there && !super::link::ours(&n[0]), "an address for the way back from the browser can be registered and removed".into());
 }
 /// What shows web pages in apps

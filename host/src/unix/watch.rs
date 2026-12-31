@@ -39,7 +39,7 @@ const AGE: usize = 10;
 pub fn begin(app: &str, args: &[String], age: f64) {
     // (programs that have ended with the process before this one, such as its browser: nobody has taken note)
     while unsafe { libc::waitpid(-1, std::ptr::null_mut(), libc::WNOHANG) } > 0 {}
-    let long = std::env::var("TINYDROID_PATIENCE").ok().and_then(|v| v.parse().ok()).unwrap_or(LONG);
+    let long = if cfg!(feature = "trace") { std::env::var("TINYDROID_PATIENCE").ok().and_then(|v| v.parse().ok()).unwrap_or(LONG) } else { LONG };
     if long == 0 { return; }
     let own = ["/proc/self/exe", "--age", &"0".repeat(AGE), "--open", app].map(String::from);
     let says = [tr!("The app got stuck and was opened again."), tr!("The app got stuck.")].map(|t| format!("{}=9000 {t}", crate::SAY).into_bytes());
@@ -78,6 +78,7 @@ fn next(w: &Watch, again: bool) -> ! {
     unsafe {
         libc::syscall(libc::SYS_close_range, 3, u32::MAX, libc::CLOSE_RANGE_CLOEXEC);
         super::one::keep();
+        super::fs::keep();
         if !w.args.is_null() && !w.vars.is_null() {
             let (mut t, age, app) = ((w.age + w.since.elapsed().as_secs_f64()) as u64, *w.args.add(2), *w.args.add(4));
             for k in (0..AGE).rev() { age.add(k).write(b'0' + (t % 10) as u8); t /= 10; }

@@ -35,7 +35,7 @@ pub fn begin(data: &str, again: bool) {
 }
 /// Nobody is waited for any more.
 fn end(data: &str) {
-    crate::os::link::release(&list(data).into_iter().map(|x| x.1).collect::<Vec<_>>());
+    crate::os::link::release(data, &list(data).into_iter().map(|x| x.1).collect::<Vec<_>>());
     let _ = std::fs::remove_file(file(data));
     UNTIL.store(0, Ordering::Relaxed);
 }
@@ -49,7 +49,7 @@ fn expect(data: &str, s: &str) {
     want.retain(|x| !l.iter().any(|y| y.1 == *x && y.2 != apk));
     let all: Vec<String> = l.iter().map(|x| x.1.clone()).filter(|x| !want.contains(x)).chain(want.iter().cloned()).collect();
     if want.is_empty() { return; }
-    let got = crate::os::link::claim(&all, &back(data));
+    let got = crate::os::link::claim(data, &all, &back(data));
     l.retain(|x| got.contains(&x.1) && !want.contains(&x.1));
     let until = now() + LONG;
     l.extend(want.into_iter().filter(|x| got.contains(x)).map(|x| (until, x, apk.clone())));
@@ -60,15 +60,19 @@ fn expect(data: &str, s: &str) {
     crate::os::link::listen(data);
 }
 /// How the browser starts this program: as it was started now, but for what is only for this one process
-fn back(data: &str) -> Vec<String> {
+fn back(data: &str) -> Vec<String> { back_of(data, std::env::args().skip(1)) }
+fn back_of(data: &str, args: impl Iterator<Item = String>) -> Vec<String> {
     let full = |p: &str| std::path::absolute(p).map_or(p.to_string(), |p| p.to_string_lossy().into_owned());
     let mut v = vec![std::env::current_exe().map_or("tinydroid".into(), |p| p.to_string_lossy().into_owned())];
-    let mut a = std::env::args().skip(1);
+    let mut a = args.peekable();
     while let Some(x) = a.next() {
         match x.as_str() {
             "--open" | "--script" | "--age" | "--fds" | "--adb-fds" | "--from" | "--died" | "--rose" | "--data" => { a.next(); }
+            "--link" => break,
             "--console" => {}
             "--sys" | "--share" | "--app" | "--dex" => { v.push(x); v.push(full(&a.next().unwrap_or_default())); }
+            "--adb" => { v.push(x); if a.peek().is_some_and(|p| p.parse::<u16>().is_ok()) { v.push(a.next().unwrap()); } }
+            "--name" | "--serve" | "--proxy" | "--sim" | "--budget" | "--fps" | "--gl" | "--size" | "--dpi" | "--locale" | "--log" | "--trace" | "--prop" => { v.push(x); if let Some(val) = a.next() { v.push(val); } }
             _ => v.push(if !x.starts_with('-') && std::path::Path::new(&x).exists() { full(&x) } else { x }),
         }
     }
@@ -113,5 +117,13 @@ mod tests {
         assert_eq!(super::name("App123://authorize#token").as_deref(), Some("app123"));
         for x in ["https://a.b/", "com.app:/a b", "com.app:/\"--data", "com.app", ":x", "1a:b", "ms-word:x", "com.app:/\n", "com.app:/ü"] { assert_eq!(super::name(x), None, "{x}"); }
         assert_eq!(super::name(&format!("com.app:{}", "a".repeat(8000))), None);
+    }
+    #[test]
+    fn command_drops_link_and_keeps_name_verbatim() {
+        let v = super::back_of("/tmp/d", ["--data", "src", "--name", "src", "--adb", "--link", "app:/cb"].into_iter().map(String::from));
+        let i = v.iter().position(|x| x == "--name").unwrap();
+        assert_eq!(v[i + 1], "src");
+        assert!(!v.iter().any(|x| x == "--link" || x == "app:/cb"));
+        assert!(v.windows(2).any(|w| w == ["--data", "/tmp/d"]));
     }
 }

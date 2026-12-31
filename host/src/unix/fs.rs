@@ -350,6 +350,9 @@ fn lent(m: &HashMap<String, String>, p: &str) -> Option<String> {
 /// The number of a file. For the guest there is one disk only, so those in memory get numbers that the others do not have.
 fn number(dev: u64, ino: u64) -> u64 { if dev == RAM.load(std::sync::atomic::Ordering::Relaxed) { ino | 1 << 52 } else { ino } }
 static RAM: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(u64::MAX);
+/// Shared lock on our folder in /dev/shm, kept across exec so another container sharing /dev/shm never deletes it while we run.
+static RAM_LOCK: std::sync::Mutex<Option<std::fs::File>> = std::sync::Mutex::new(None);
+pub fn keep() { use std::os::fd::AsRawFd; if let Some(f) = &*RAM_LOCK.lock().unwrap() { super::inherit(f.as_raw_fd()); } }
 /// A folder that is only in memory, for the caches of the device in `data`, and how many bytes may be in it.
 /// None if there is hardly any memory, or nothing but disks.
 fn memory(data: &str) -> Option<(String, u64)> {
@@ -374,9 +377,19 @@ fn memory(data: &str) -> Option<(String, u64)> {
         // everybody can write there: only a folder that is ours alone will do
         let _ = std::fs::DirBuilder::new().mode(0o700).create(&d);
         if !std::fs::symlink_metadata(&d).map_or(false, |m| m.is_dir() && m.uid() == me && m.mode() & 0o77 == 0) { continue; }
-        // what belongs to a device that somebody has deleted goes
+        // hold a shared lock so other devices (or containers sharing /dev/shm) know it is in use, while our own child programs can share it
+        if let Ok(f) = std::fs::File::open(&d) { use std::os::fd::AsRawFd; unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_SH | libc::LOCK_NB); } *RAM_LOCK.lock().unwrap() = Some(f); }
+        // what belongs to a device that somebody has deleted goes, unless a running device still locks it
         let _ = std::os::unix::fs::symlink(&data, format!("{d}/.data"));
-        for n in names(&base).unwrap_or_default() { let o = format!("{base}/{n}"); if n.starts_with(&format!("tinydroid-{me}-")) && std::fs::symlink_metadata(&o).map_or(false, |m| m.uid() == me) && std::fs::read_link(format!("{o}/.data")).map_or(false, |t| !t.exists() || name(&t) != n) { let _ = std::fs::remove_dir_all(o); } }
+        for n in names(&base).unwrap_or_default() {
+            let o = format!("{base}/{n}");
+            if n == mine || !n.starts_with(&format!("tinydroid-{me}-")) || !std::fs::symlink_metadata(&o).map_or(false, |m| m.uid() == me) { continue; }
+            if !std::fs::read_link(format!("{o}/.data")).map_or(false, |t| !t.exists() || name(&t) != n) { continue; }
+            if let Ok(f) = std::fs::File::open(&o) {
+                use std::os::fd::AsRawFd;
+                if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 { let _ = std::fs::remove_dir_all(&o); }
+            }
+        }
         RAM.store(std::fs::metadata(&d).map_or(u64::MAX, |m| m.dev()), std::sync::atomic::Ordering::Relaxed);
         return Some((d, most));
     }
@@ -454,7 +467,7 @@ impl Fs for HostFs {
     fn fsync(&mut self, h: u32) {
         let Some(Some(f)) = self.fds.get(h as usize) else { return };
         if f.ram { return; }
-        if disk::safe() { unsafe { libc::fdatasync(f.fd); } return; }
+        if disk::safe() { super::watch::turn(); unsafe { libc::fdatasync(f.fd); } super::watch::turn(); return; }
         // what follows in the next seconds goes along
         let mut s: libc::stat = unsafe { std::mem::zeroed() };
         if unsafe { libc::fstat(f.fd, &mut s) } != 0 { return; }

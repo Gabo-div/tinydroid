@@ -59,6 +59,7 @@ pub fn claim(o: &mut Opt, turn: bool) {
 }
 /// In every turn of the device, and every few seconds it does something: is the claim still there? There are tools that take such things away from a running program, to get a second one
 /// beside it. If somebody else has it now, this device is one too many: it saves and ends.
+#[cfg(windows)]
 pub fn look(m: &mut Machine) {
     static BEGIN: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
     static NEXT: AtomicU64 = AtomicU64::new(EVERY);
@@ -70,8 +71,7 @@ pub fn look(m: &mut Machine) {
     eprintln!("This Tinydroid ends, because it can no longer make sure that it is the only one on this computer.");
     tinydroid_core::hands::halt();
     crate::leave(m);
-    #[cfg(windows)]
     os::window::end(TAKEN as u32);
-    #[cfg(unix)]
-    std::process::exit(TAKEN)
 }
+#[cfg(not(windows))]
+pub fn look(_m: &mut Machine) {}

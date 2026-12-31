@@ -3,24 +3,52 @@ use std::io::{Read, Write};
 use std::os::unix::net::*;
 use std::sync::Mutex;
 
-const NAME: &str = "tinydroid-links.desktop";
+/// One .desktop file for each device folder, so two devices on one computer do not step on each other.
+fn desktop(data: &str) -> String {
+    let p = std::fs::canonicalize(data).map_or_else(|_| data.to_string(), |p| p.to_string_lossy().into_owned());
+    let h = p.bytes().fold(0xcbf2_9ce4_8422_2325u64, |h, c| (h ^ c as u64).wrapping_mul(0x100_0000_01b3));
+    format!("tinydroid-links-{h:016x}.desktop")
+}
+fn ours(name: &str) -> bool { name == "tinydroid-links.desktop" || name.starts_with("tinydroid-links-") && name.ends_with(".desktop") }
 fn folder() -> Option<String> { std::env::var("XDG_DATA_HOME").ok().filter(|x| x.starts_with('/')).or_else(|| std::env::var("HOME").ok().map(|h| format!("{h}/.local/share"))).map(|d| format!("{d}/applications")) }
 fn ask(p: &str, a: &[&str]) -> Option<String> { let o = std::process::Command::new(p).args(a).stdin(std::process::Stdio::null()).stderr(std::process::Stdio::null()).output().ok()?; Some(String::from_utf8_lossy(&o.stdout).trim().to_string()) }
 fn known() { if let Some(d) = folder() { ask("update-desktop-database", &[&d]); } }
 /// Be the one for these names, all but those that somebody has already. Returns which.
-pub fn claim(names: &[String], start: &[String]) -> Vec<String> {
+pub fn claim(data: &str, names: &[String], start: &[String]) -> Vec<String> {
     let Some(d) = folder() else { return vec![] };
-    let l: Vec<String> = names.iter().filter(|n| ask("xdg-mime", &["query", "default", &format!("x-scheme-handler/{n}")]).map_or(true, |x| x.is_empty() || x == NAME)).cloned().collect();
+    let l: Vec<String> = names.iter().filter(|n| ask("xdg-mime", &["query", "default", &format!("x-scheme-handler/{n}")]).map_or(true, |x| x.is_empty() || ours(&x))).cloned().collect();
     if l.is_empty() { return l; }
+    let mine = desktop(data);
+    // if another Tinydroid already waits for one of these names, this one takes it over without touching the rest of its list
+    for n in super::fs::names(&d).unwrap_or_default() {
+        if n == mine || !ours(&n) { continue; }
+        let p = format!("{d}/{n}");
+        let Ok(t) = std::fs::read_to_string(&p) else { continue };
+        let mut changed = false;
+        let mut kept = false;
+        let mut out = String::new();
+        for line in t.lines() {
+            if let Some(m) = line.strip_prefix("MimeType=") {
+                let rest: Vec<&str> = m.split(';').filter(|s| !s.is_empty() && !l.iter().any(|x| *s == format!("x-scheme-handler/{x}"))).collect();
+                if rest.len() != m.split(';').filter(|s| !s.is_empty()).count() { changed = true; }
+                kept = !rest.is_empty();
+                out.push_str("MimeType=");
+                for r in rest { out.push_str(r); out.push(';'); }
+                out.push('\n');
+            } else { out.push_str(line); out.push('\n'); }
+        }
+        if changed { if kept { let _ = std::fs::write(&p, out); } else { let _ = std::fs::remove_file(&p); } }
+    }
     let quote = |x: &String| format!("\"{}\"", x.chars().flat_map(|c| match c { '"' | '`' | '$' => vec!['\\', '\\', c], '\\' => vec!['\\'; 4], '%' => vec!['%', '%'], c => vec![c] }).collect::<String>());
     let t = format!("[Desktop Entry]\nType=Application\nName=Tinydroid\nNoDisplay=true\nExec={} --link %u\nMimeType={}\n", start.iter().map(quote).collect::<Vec<_>>().join(" "), l.iter().map(|n| format!("x-scheme-handler/{n};")).collect::<String>());
-    if std::fs::create_dir_all(&d).and_then(|_| std::fs::write(format!("{d}/{NAME}"), t)).is_err() { return vec![]; }
+    if std::fs::create_dir_all(&d).and_then(|_| std::fs::write(format!("{d}/{mine}"), t)).is_err() { return vec![]; }
     known();
     l
 }
-pub fn release(_names: &[String]) {
-    // (the second one is what an older version has left)
-    if let Some(d) = folder() { if [NAME, "tinydroid-tautan.desktop"].iter().filter(|n| std::fs::remove_file(format!("{d}/{n}")).is_ok()).count() > 0 { known(); } }
+pub fn release(data: &str, _names: &[String]) {
+    // (the last two are what older versions have left)
+    let mine = desktop(data);
+    if let Some(d) = folder() { if [mine.as_str(), "tinydroid-links.desktop", "tinydroid-tautan.desktop"].iter().filter(|n| std::fs::remove_file(format!("{d}/{n}")).is_ok()).count() > 0 { known(); } }
     if let Some((_, p)) = DOOR.lock().unwrap().take() { let _ = std::fs::remove_file(p); }
 }
 /// Where the next one knocks

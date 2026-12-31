@@ -50,7 +50,8 @@ pub trait Front {
 /// `data`: the storage folder, for files that are dropped on the page. `open`: an app that came that way.
 pub struct Serve { l: TcpListener, c: Option<Client>, pub data: String, pub open: Option<String>, pub size: (i32, i32) }
 /// A file on its way in: what is there so far, where it goes, and how many bytes are missing
-struct Gift { f: std::fs::File, part: String, dir: String, name: String, left: u64 }
+struct Gift { f: Option<std::fs::File>, part: String, dir: String, name: String, left: u64 }
+impl Drop for Gift { fn drop(&mut self) { self.f.take(); if !self.part.is_empty() { let _ = std::fs::remove_file(&self.part); } } }
 /// `busy`: so many parts of the picture are on their way to the window; `new`: it has not got any yet; `held`: the keys that are down there;
 /// `long`: what has come of a message that is in pieces
 struct Client { long: (u8, Vec<u8>), gift: Option<Gift>, s: TcpStream, up: bool, sound: bool, inp: Vec<u8>, out: Vec<u8>, busy: u32, new: bool, held: Vec<i32> }
@@ -128,27 +129,36 @@ impl Gift {
         let dir = format!("{data}/{}", if [".apk", ".xapk", ".apks", ".apkm", ".apk+"].iter().any(|x| n.to_lowercase().ends_with(x)) { "data/app" } else { "storage/emulated/0/Download" });
         let _ = std::fs::create_dir_all(&dir);
         let part = format!("{dir}/.{n}.part");
-        Some(Gift { f: std::fs::File::create(&part).ok()?, part, dir, name: n, left: size })
+        Some(Gift { f: Some(std::fs::File::create(&part).ok()?), part, dir, name: n, left: size })
     }
     /// All of it is there: give it its name. Returns that, and whether it is an app.
-    fn done(self) -> Option<(String, bool)> {
-        let Gift { f, part, dir, name, left } = self;
-        drop(f);
-        let app = dir.ends_with("/app");
-        if left != 0 { let _ = std::fs::remove_file(part); return None; }
-        let (a, z) = name.rsplit_once('.').map_or((name.clone(), String::new()), |x| (x.0.into(), format!(".{}", x.1)));
-        let (mut n, mut k) = (name.clone(), 1);
-        while !app && std::path::Path::new(&format!("{dir}/{n}")).exists() { n = format!("{a} ({k}){z}"); k += 1; }
-        std::fs::rename(part, format!("{dir}/{n}")).ok()?;
+    fn done(mut self) -> Option<(String, bool)> {
+        self.f.take();
+        let part = std::mem::take(&mut self.part);
+        let app = self.dir.ends_with("/app");
+        if self.left != 0 { let _ = std::fs::remove_file(part); return None; }
+        let (a, z) = self.name.rsplit_once('.').map_or((self.name.clone(), String::new()), |x| (x.0.into(), format!(".{}", x.1)));
+        let (mut n, mut k) = (self.name.clone(), 1);
+        while !app && std::path::Path::new(&format!("{}/{n}", self.dir)).exists() { n = format!("{a} ({k}){z}"); k += 1; }
+        if std::fs::rename(&part, format!("{}/{n}", self.dir)).is_err() { let _ = std::fs::remove_file(part); return None; }
         Some((n, app))
     }
 }
 /// Copy a file of this computer into the device: its name there, and whether it is an app
 #[cfg(target_os = "linux")]
 pub fn take(data: &str, path: &str) -> Option<(String, bool)> {
+    use std::io::Read;
     let mut f = std::fs::File::open(path).ok().filter(|f| f.metadata().is_ok_and(|m| m.is_file()))?;
     let mut g = Gift::new(data, 0, std::path::Path::new(path).file_name()?.to_str()?)?;
-    if std::io::copy(&mut f, &mut g.f).is_err() { g.left = 1; }
+    let mut b = vec![0u8; 1 << 20];
+    loop {
+        match f.read(&mut b) {
+            Ok(0) => break,
+            Ok(n) => { if g.f.as_mut().unwrap().write_all(&b[..n]).is_err() { g.left = 1; break; } crate::os::watch::turn(); }
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(_) => { g.left = 1; break; }
+        }
+    }
     g.done()
 }
 impl Serve {
@@ -199,7 +209,7 @@ impl Front for Serve {
             if op == 9 { c.send(10, &d); continue; }
             if op == 2 {
                 // a piece of a file; the page sends the next one when this one is written
-                if let Some(g) = &mut c.gift { if d.len() as u64 <= g.left && g.f.write_all(&d).is_ok() { g.left -= d.len() as u64; } }
+                if let Some(g) = &mut c.gift { if d.len() as u64 <= g.left && g.f.as_mut().unwrap().write_all(&d).is_ok() { g.left -= d.len() as u64; } }
                 c.send(1, b"more");
                 continue;
             }
@@ -301,14 +311,6 @@ mod tests {
         assert_eq!(c.next(), Some((8, vec![])));
     }
     #[test]
-    fn title_is_escaped() {
-        let mut c = client();
-        c.inp = b"GET / HTTP/1.1\r\nHost: localhost:8080\r\n\r\n".to_vec();
-        assert!(c.hello("</title><script>x&1</script>"));
-        let out = String::from_utf8_lossy(&c.out);
-        assert!(out.contains("<title>&lt;/title>&lt;script>x&amp;1&lt;/script></title>"));
-    }
-    #[test]
     fn too_long() {
         // in one, and with what came before
         for before in [0, MOST] {
@@ -317,5 +319,20 @@ mod tests {
             c.inp = [&[0x80, 0xff][..], &(if before == 0 { u64::MAX } else { 1 }).to_be_bytes(), &[0; 4]].concat();
             assert_eq!(c.next(), Some((8, vec![])));
         }
+    }
+    #[test]
+    fn title_is_escaped_and_part_is_removed() {
+        let mut c = client();
+        c.inp = b"GET / HTTP/1.1\r\nHost: localhost:8080\r\n\r\n".to_vec();
+        assert!(c.hello("</title><script>x&1</script>"));
+        let out = String::from_utf8_lossy(&c.out);
+        assert!(out.contains("<title>&lt;/title>&lt;script>x&amp;1&lt;/script></title>"));
+        let d = std::env::temp_dir().join(format!("tinydroid-gift-{}", std::process::id()));
+        let g = Gift::new(d.to_str().unwrap(), 10, "a.txt").unwrap();
+        let part = g.part.clone();
+        assert!(std::path::Path::new(&part).exists());
+        drop(g);
+        assert!(!std::path::Path::new(&part).exists());
+        let _ = std::fs::remove_dir_all(d);
     }
 }

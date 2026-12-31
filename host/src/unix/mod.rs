@@ -134,7 +134,7 @@ pub fn map(p: &str) -> Result<&'static [u8], String> {
     }
 }
 /// Start this program again in the same process, with other arguments.
-pub fn again(args: &[String]) -> ! { use std::os::unix::process::CommandExt; one::keep(); let e = std::process::Command::new("/proc/self/exe").args(args).exec(); panic!("exec: {e}") }
+pub fn again(args: &[String]) -> ! { use std::os::unix::process::CommandExt; one::keep(); fs::keep(); let e = std::process::Command::new("/proc/self/exe").args(args).exec(); panic!("exec: {e}") }
 /// A game runs: this process may take more of the computer than others. Not without asking somebody here.
 pub fn game(_on: bool) {}
 pub fn crowd() { sock::crowd(); }

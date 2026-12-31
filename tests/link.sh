@@ -2,7 +2,8 @@
 # link.sh <tinydroid binary> <image>: an app opens a page in the browser of the computer, and the answer comes back to it: while the app is there,
 # after somebody has left it, and when no Tinydroid runs any more. What the system was told for that is gone afterwards. And first, where a page of the Play Store leads.
 B=$(realpath "$1"); I=$(realpath "$2"); cd "$(dirname "$0")/.."; T=$(mktemp -d); N=0; F=0
-export XDG_DATA_HOME=$T/share; S=$XDG_DATA_HOME/applications/tinydroid-links.desktop; U='id.tinydroid.suite:/back?code=a%20b&state=1#x'
+export XDG_DATA_HOME=$T/share; D=$XDG_DATA_HOME/applications; U='id.tinydroid.suite:/back?code=a%20b&state=1#x'
+desk() { set -- $D/tinydroid-links-*.desktop; [ -e "$1" ] && printf '%s\n' "$@"; }
 # (the file has a name as downloads have them)
 A='/data/app/suite (1).apk'; mkdir -p $T/d/data/app; cp target/suite.apk "$T/d$A"
 ok() { if eval "$2"; then N=$((N + 1)); else F=$((F + 1)); echo "FAILED: $1"; tail -${L:-4} $T/log | cut -c1-200; fi; }
@@ -21,13 +22,13 @@ bash tests/apk.sh $T/p $T/d/data/app/shop.apk > $T/apk.log 2>&1 || cat $T/apk.lo
 shop 1000 "until org.fdroid.fdroid 20000"; ok "a store that is installed" "heard 'looks for market://details?id=org.example' && ! grep -qF 'url http' $T/log"; rm $T/d/data/app/shop.apk
 # ---- and pages of others ----
 page "wait 20000"
-ok "the system knows the name" "grep -q 'x-scheme-handler/id.tinydroid.suite;' $S"
+ok "the system knows the name" "grep -q 'x-scheme-handler/id.tinydroid.suite;' \$(desk)"
 ok "nobody else can read or knock" "[ \"\$(stat -c %a $T/d/data/system/schemes $T/d/data/system/schemes.s | tr '\n' ' ')\" = '600 600 ' ]"
 for u in 'https://a.b/' 'other.app:/x' 'id.tinydroid.suite:/a b' 'id.tinydroid.suite:/"--data'; do back "$u"; done
 ok "wrong addresses go nowhere" "! grep -q 'Suite: answer [^n]' $T/log && [ \$(grep -c 'nobody waits' $T/log) = 4 ]"
 back "$U"
 ok "the app that waits gets it" "heard 'answer $U'"
-ok "the system has forgotten the name" "[ ! -e $S -a ! -e $T/d/data/system/schemes ]"
+ok "the system has forgotten the name" "[ -z \"\$(desk)\" -a ! -e $T/d/data/system/schemes ]"
 back "$U"
 ok "it is good for one answer" "[ \$(grep -c 'answer id' $T/log) = 1 ]"
 kill $M; wait $M 2> /dev/null
@@ -35,16 +36,16 @@ page "wait 1000; key 3; wait 20000"; heard 'Drawn("id.tinydroid.home'
 back "$U"
 ok "an app that was left is there again" "heard 'answer $U' && heard 'still there null'"
 kill $M; wait $M 2> /dev/null
-page "wait 500"; wait $M
+page "until id.tinydroid.suite 20000; wait 500"; wait $M
 back "$U" & 
 ok "without a Tinydroid one starts" "heard 'answer $U'"
-ok "and the name is gone" "[ ! -e $S -a ! -e $T/d/data/system/schemes ]"
+ok "and the name is gone" "[ -z \"\$(desk)\" -a ! -e $T/d/data/system/schemes ]"
 wait
-page "wait 500"; wait $M; cp $S $T/before; run --script "wait 500"; wait $M
-ok "the next start clears up" "[ -s $T/before -a ! -e $S -a ! -e $T/d/data/system/schemes ]"
+page "until id.tinydroid.suite 20000; wait 500"; wait $M; s=$(desk); [ -n "$s" ] && cp "$s" $T/before; run --script "wait 500"; wait $M
+ok "the next start clears up" "[ -s $T/before -a -z \"\$(desk)\" -a ! -e $T/d/data/system/schemes ]"
 # another app comes: the name stays until its time is over
 page "wait 1000; key 3; wait 7000"; echo "$(($(date +%s) + 4)) id.tinydroid.suite $A" > $T/d/data/system/schemes
-ok "another app comes, the name stays" "heard 'Drawn(\"id.tinydroid.home' && [ -e $S -a -e $T/d/data/system/schemes ]"
+ok "another app comes, the name stays" "heard 'Drawn(\"id.tinydroid.home' && [ -n \"\$(desk)\" -a -e $T/d/data/system/schemes ]"
 wait $M
-ok "nobody has answered in time" "[ ! -e $S -a ! -e $T/d/data/system/schemes ]"
+ok "nobody has answered in time" "[ -z \"\$(desk)\" -a ! -e $T/d/data/system/schemes ]"
 rm -rf $T; echo "$N ok, $F failed"; [ $F = 0 ]

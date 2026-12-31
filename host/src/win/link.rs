@@ -33,7 +33,7 @@ impl Reg {
     }
 }
 /// Be the one for these names, all but those that somebody has already. Returns which.
-pub fn claim(names: &[String], start: &[String]) -> Vec<String> {
+pub fn claim(_data: &str, names: &[String], start: &[String]) -> Vec<String> {
     let Some(r) = reg() else { return vec![] };
     let mut l = vec![];
     for x in start { super::window::quote(&mut l, x); }
@@ -42,7 +42,7 @@ pub fn claim(names: &[String], start: &[String]) -> Vec<String> {
 }
 /// Is this name there, with our mark?
 pub fn ours(n: &str) -> bool { reg().is_some_and(|r| r.look(USER, &format!("Software\\Classes\\{n}")) == Some(true)) }
-pub fn release(names: &[String]) { if let Some(r) = reg() { for n in names { let p = format!("Software\\Classes\\{n}"); if r.look(USER, &p) == Some(true) { unsafe { (r.cut)(USER, wide(&p).as_ptr()); } } } } }
+pub fn release(_data: &str, names: &[String]) { if let Some(r) = reg() { for n in names { let p = format!("Software\\Classes\\{n}"); if r.look(USER, &p) == Some(true) { unsafe { (r.cut)(USER, wide(&p).as_ptr()); } } } } }
 /// It comes as a message to the window.
 pub fn listen(_data: &str) {}
 pub fn come() -> Option<String> { None }

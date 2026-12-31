@@ -35,6 +35,8 @@ fn start(dir: &str, scale: &str) -> Result<Web, String> {
     let t = s();
     // the one before it has the same folder: it has to be gone
     if let Some(mut c) = t.old.take() { c.finish(2000); }
+    // a crash or a snapshot from another computer may leave these behind, and then Chrome refuses to start
+    for l in ["SingletonLock", "SingletonCookie", "SingletonSocket"] { let _ = std::fs::remove_file(format!("{dir}/{l}")); }
     std::fs::create_dir_all(dir).map_err(|e| format!("{dir}: {e}"))?;
     // Its own questions (keep this password? this address?) would wait for ever in a window that nobody sees, and nothing gets to the
     // page meanwhile. No passwords are kept.

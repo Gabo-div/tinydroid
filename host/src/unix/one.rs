@@ -33,8 +33,6 @@ fn get(d: &str) -> Result<Claim> {
 pub fn claim(d: &str) -> Claim { get(d).unwrap_or_else(|e| if e.kind() == ErrorKind::WouldBlock { Claim::Taken } else { Claim::Unknown(format!("{d}: {e}")) }) }
 /// This process is about to replace itself, and keeps it.
 pub fn keep() { if let Some(f) = &*HELD.lock().unwrap() { super::inherit(f.as_raw_fd()); } }
-/// Nobody can take it away from a process that runs.
-pub fn look() -> bool { true }
 /// The process that has it, if one can see it from here
 pub fn whose(d: &str) -> Option<i32> { other(&File::open(d).ok()?).filter(|p| *p > 0) }
 /// Has the device started this process, with this same program? Or has a program of an app that it has started: those may start others, too.

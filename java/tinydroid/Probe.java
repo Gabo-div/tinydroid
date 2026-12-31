@@ -33,6 +33,9 @@ final class Probe extends IInstrumentationWatcher.Stub {
     final ApplicationInfo on;
     private final String file;
     private final Adb to;
+    /** And what its manifest says: which others it sees goes by that, not by that of the app */
+    PackageParser.Package own;
+    volatile Queries queries;
 
     private Probe(ComponentName n, Bundle b) { this(n, b, null, null, null); }
     Probe(ComponentName n, Bundle b, ApplicationInfo on, String file, Adb to) {
@@ -121,7 +124,7 @@ final class Probe extends IInstrumentationWatcher.Stub {
     void gone() { fell(null); if (to != null) to.done(0); }
     /** Beside the app: the process is about to begin, and asks what there is in its packages. */
     void known() {
-        try { Pm.get().read(file); if (!name.getPackageName().equals(on.packageName)) Pm.get().read(Apps.find(name.getPackageName()).file); } catch (Exception e) { throw new RuntimeException(e); }
+        try { own = Pm.get().read(file); if (!name.getPackageName().equals(on.packageName)) Pm.get().read(Apps.find(name.getPackageName()).file); } catch (Exception e) { throw new RuntimeException(e); }
     }
 
     /** Tests, and the shell, are programs: they use an app as soon as there is one. */

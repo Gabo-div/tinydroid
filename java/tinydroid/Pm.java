@@ -132,12 +132,21 @@ public abstract class Pm extends IPackageManager.Stub {
     /** The libraries that it brings, in its archives */
     private String[] made() { if (made == null) { ApplicationInfo a = app.applicationInfo; made = Sys.libs(a.splitSourceDirs == null ? a.sourceDir : a.sourceDir + ":" + String.join(":", a.splitSourceDirs)); } return made; }
     private boolean has(String lib) { for (String n : made()) if (n.equals(lib)) return true; return false; }
-    /** Others see it if they are stores and the like, which ask for that, or so old that nobody had to ask. With a helper beside the app it is that one that asks. */
-    boolean sees() {
+    /** Some see all others: stores and the like, which ask for that, and those that are so old that nobody had to ask. With a helper beside the app it is that one that asks. */
+    private boolean all() {
         Probe g = Realm.guest();
-        PackageParser.Package p = g == null ? app : pkgs.get(g.on.packageName);
+        PackageParser.Package p = g == null ? app : g.own;
         return p != null && (p.applicationInfo.targetSdkVersion < 30 || p.requestedPermissions.contains("android.permission.QUERY_ALL_PACKAGES") || g == null && home());
     }
+    private volatile Queries queries;
+    /** (two that ask at the same time may both read them, and find the same) */
+    private Queries queries() { Probe g = Realm.guest(); Queries q = g == null ? queries : g.queries; if (q == null) { q = new Queries(g == null ? app : g.own); if (g == null) queries = q; else g.queries = q; } return q; }
+    /** Does the app that runs see this one? Whoever tells it something about others asks here. */
+    boolean sees(Apps.App a) { return app != null && (a.pkg.equals(app.packageName) || all() || queries().sees(a)); }
+    /** The app of this name, if it is there and the one that runs sees it */
+    private Apps.App seen(String n) { if (app == null || !n.equals(app.packageName) && !all() && queries().nobody()) return null; Apps.App a = Apps.find(n); return a != null && sees(a) ? a : null; }
+    /** All others that it sees */
+    private List<Apps.App> seen() { List<Apps.App> l = new ArrayList<>(); if (app != null && (all() || !queries().nobody())) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName) && sees(a)) l.add(a); return l; }
     /** Something happened to this app. */
     void changed(String n) { Realm.stop(n, null); if (app == null || !n.equals(app.packageName)) pkgs.remove(n); }
     /** Where the files of another app lie: on a phone none of these is missing, and apps that list what is installed make a File of each */
@@ -149,7 +158,7 @@ public abstract class Pm extends IPackageManager.Stub {
     }
     PackageParser.Package pkg(String n) {
         PackageParser.Package p = pkgs.get(n);
-        if (p == null && n != null && !"android".equals(n) && sees()) { Apps.App a = Apps.find(n); if (a != null) try { p = new PackageParser().parsePackage(new File(a.file), 0); sign(p, a.file); p.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0); if (p.applicationInfo.processName == null) p.applicationInfo.processName = n; p.applicationInfo.uid = UID + 1; p.applicationInfo.splitSourceDirs = p.applicationInfo.splitPublicSourceDirs = p.splitCodePaths; place(p.applicationInfo, p.baseCodePath); if (Realm.guest() == null) pkgs.put(n, p); } catch (Exception e) { return null; } }
+        if (p == null && n != null && !"android".equals(n)) { Apps.App a = seen(n); if (a != null) try { p = new PackageParser().parsePackage(new File(a.file), 0); sign(p, a.file); p.applicationInfo.flags |= ApplicationInfo.FLAG_INSTALLED | (a.system ? ApplicationInfo.FLAG_SYSTEM : 0); if (p.applicationInfo.processName == null) p.applicationInfo.processName = n; p.applicationInfo.uid = UID + 1; p.applicationInfo.splitSourceDirs = p.applicationInfo.splitPublicSourceDirs = p.splitCodePaths; place(p.applicationInfo, p.baseCodePath); if (Realm.guest() == null) pkgs.put(n, p); } catch (Exception e) { return null; } }
         if (p == null && "android".equals(n)) {
             try {
                 p = new PackageParser().parsePackage(new File("/system/framework/framework-res.apk"), 0);
@@ -252,8 +261,8 @@ public abstract class Pm extends IPackageManager.Stub {
         }
         return p;
     }
-    public ParceledListSlice getInstalledPackages(int flags, int user) { ArrayList<PackageInfo> l = new ArrayList<>(); if (app != null) l.add(getPackageInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(brief(a, flags)); l.add(getPackageInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
-    public ParceledListSlice getInstalledApplications(int flags, int user) { ArrayList<ApplicationInfo> l = new ArrayList<>(); if (app != null) l.add(getApplicationInfo(app.packageName, flags, 0)); if (sees()) for (Apps.App a : Apps.list()) if (!a.pkg.equals(app.packageName)) l.add(Apps.info(a).applicationInfo); l.add(getApplicationInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
+    public ParceledListSlice getInstalledPackages(int flags, int user) { ArrayList<PackageInfo> l = new ArrayList<>(); if (app != null) l.add(getPackageInfo(app.packageName, flags, 0)); for (Apps.App a : seen()) l.add(brief(a, flags)); l.add(getPackageInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
+    public ParceledListSlice getInstalledApplications(int flags, int user) { ArrayList<ApplicationInfo> l = new ArrayList<>(); if (app != null) l.add(getApplicationInfo(app.packageName, flags, 0)); for (Apps.App a : seen()) l.add(Apps.info(a).applicationInfo); l.add(getApplicationInfo("android", flags, 0)); return new ParceledListSlice<>(l); }
     /** With a SIM card this is a phone, without one a tablet: apps that want a number ask for it. */
     private static final String[] PHONE = { "android.hardware.telephony", "android.hardware.telephony.gsm" };
     private static boolean phone() { return "READY".equals(android.os.SystemProperties.get("gsm.sim.state")); }
@@ -277,12 +286,13 @@ public abstract class Pm extends IPackageManager.Stub {
     public boolean hasSigningCertificate(String n, byte[] cert, int type) { return signed(pkg(n), cert, type); }
     public boolean hasUidSigningCertificate(int uid, byte[] cert, int type) { String[] n = getPackagesForUid(uid); return n != null && signed(pkg(n[0]), cert, type); }
     /** Does the app that asks know this package? */
-    private boolean there(String n) { return "android".equals(n) || app != null && app.packageName.equals(n) || sees() && Apps.find(n) != null; }
+    boolean there(String n) { return "android".equals(n) || app != null && app.packageName.equals(n) || n != null && seen(n) != null; }
     public String getInstallerPackageName(String n) {
         // (stores ask about one app after the other, and to look for one takes a file for each that is installed: once is enough)
-        Apps.App a = sees() || app != null && app.packageName.equals(n) ? Apps.find(n) : null;
+        Apps.App a = n == null ? null : seen(n);
         if (a == null && !there(n)) throw new IllegalArgumentException("Unknown package: " + n);
-        return a == null ? null : Apps.from(a);
+        String f = a == null ? null : Apps.from(a);
+        return f == null || all() || there(f) ? f : null;
     }
     public InstallSourceInfo getInstallSourceInfo(String n) { try { String f = getInstallerPackageName(n); return new InstallSourceInfo(f, null, null, f); } catch (IllegalArgumentException e) { return null; } }
     public IPackageInstaller getPackageInstaller() { return Installer.get(); }
@@ -419,9 +429,9 @@ public abstract class Pm extends IPackageManager.Stub {
         public ComponentInfo info(PackageParser.Provider c) { return c.info; }
         public ResolveInfo make(PackageParser.Provider c, int f) { ResolveInfo r = new ResolveInfo(); r.providerInfo = PackageParser.generateProviderInfo(c, f | 0x200, st, 0); return r; }
     };
-    List<ResolveInfo> activities(Intent i, String type, int flags) { return activities(i, type, flags, sees()); }
-    /** `links`: also those that open one in another app. Whoever asks has to be allowed to see it, whoever goes there has not. */
-    List<ResolveInfo> activities(Intent i, String type, int flags, boolean links) {
+    List<ResolveInfo> activities(Intent i, String type, int flags) { return activities(i, type, flags, false); }
+    /** Whoever asks who opens a link has to see that app, whoever `goes` there has not. */
+    List<ResolveInfo> activities(Intent i, String type, int flags, boolean goes) {
         ArrayList<ResolveInfo> l = new ArrayList<>();
         String s = Store.answers(i, type);
         if (s != null) { ResolveInfo r = new ResolveInfo(); r.activityInfo = Store.screen(s); r.match = 0x108000; r.isDefault = r.system = true; l.add(r); }
@@ -430,8 +440,8 @@ public abstract class Pm extends IPackageManager.Stub {
         if (l.isEmpty() && i.hasCategory(Intent.CATEGORY_HOME) && Intent.ACTION_MAIN.equals(i.getAction()) && i.getComponent() == null && i.getPackage() == null) { Apps.App a = new Apps.App(); a.pkg = "id.tinydroid.home"; a.main = a.pkg + ".Home"; a.label = "Tinydroid"; a.file = "/system/app/home.apk"; a.system = true; a.target = 30; ResolveInfo r = new ResolveInfo(); r.activityInfo = Apps.info(a); r.match = 0x108000; r.isDefault = r.system = true; l.add(r); }
         // pages of the Play Store, for apps that ask first whether anybody shows them
         if (l.isEmpty() && Install.play(i) != null) { ResolveInfo r = new ResolveInfo(); r.activityInfo = Store.screen("tinydroid.Install"); r.match = 0x108000; r.isDefault = r.system = true; l.add(r); }
-        if (l.isEmpty() || Intent.ACTION_MAIN.equals(i.getAction())) if (sees()) others(i, l);
-        if (l.isEmpty() && links && i.getComponent() == null) for (Apps.Door d : Apps.links(i, type)) if (i.getPackage() == null || i.getPackage().equals(d.app.pkg)) { ResolveInfo r = new ResolveInfo(); r.activityInfo = Apps.info(d.app); r.activityInfo.name = d.name; r.match = 0x208000; r.nonLocalizedLabel = d.label; r.isDefault = true; l.add(r); }
+        if (l.isEmpty() || Intent.ACTION_MAIN.equals(i.getAction())) others(i, l);
+        if (l.isEmpty() && i.getComponent() == null && (goes || all() || !queries().nobody())) for (Apps.Door d : Apps.links(i, type)) if ((goes || sees(d.app)) && (i.getPackage() == null || i.getPackage().equals(d.app.pkg))) { ResolveInfo r = new ResolveInfo(); r.activityInfo = Apps.info(d.app); r.activityInfo.name = d.name; r.match = 0x208000; r.nonLocalizedLabel = d.label; r.isDefault = true; l.add(r); }
         // pages are for the browser of the computer: whoever looks for one before he opens a page finds it
         if (l.isEmpty() && Intent.ACTION_VIEW.equals(i.getAction()) && i.getComponent() == null && (i.getPackage() == null || i.getPackage().equals("android")) && ("https".equals(i.getScheme()) || "http".equals(i.getScheme()))) {
             ResolveInfo r = new ResolveInfo(); r.activityInfo = Store.screen(WEB); r.activityInfo.nonLocalizedLabel = tr("Browser on the computer"); r.match = 0x208000; r.isDefault = r.system = true;
@@ -464,10 +474,10 @@ public abstract class Pm extends IPackageManager.Stub {
     private void others(Intent i, List<ResolveInfo> l) {
         ComponentName c = i.getComponent();
         boolean main = Intent.ACTION_MAIN.equals(i.getAction()) && (i.hasCategory(Intent.CATEGORY_LAUNCHER) || i.getPackage() != null) && !i.hasCategory(Intent.CATEGORY_HOME);
-        if (c == null && !main) return;
-        for (Apps.App a : Apps.list()) {
-            if (a.pkg.equals(app.packageName) || a.main.isEmpty() || a.home) continue;
-            if (c != null ? !c.getPackageName().equals(a.pkg) || !c.getClassName().equals(a.main) : i.getPackage() != null && !i.getPackage().equals(a.pkg)) continue;
+        String n = c != null ? c.getPackageName() : i.getPackage();
+        if (c == null && !main || app == null || app.packageName.equals(n)) return;
+        for (Apps.App a : n == null ? seen() : Collections.singletonList(seen(n))) {
+            if (a == null || a.main.isEmpty() || a.home || c != null && !c.getClassName().equals(a.main)) continue;
             ResolveInfo r = new ResolveInfo();
             r.activityInfo = Apps.info(a); r.match = 0x108000; r.nonLocalizedLabel = a.label; r.isDefault = true;
             l.add(r);
@@ -491,9 +501,9 @@ public abstract class Pm extends IPackageManager.Stub {
     public ParceledListSlice queryIntentContentProviders(Intent i, String type, int flags, int user) { ArrayList<ResolveInfo> l = new ArrayList<>(); if (app != null) find(app.providers, i, type, flags, l, prv); if ("android.content.action.DOCUMENTS_PROVIDER".equals(i.getAction()) && i.getPackage() == null) { ResolveInfo r = new ResolveInfo(); r.providerInfo = Store.info(Store.DOCS); l.add(r); } return new ParceledListSlice<>(l); }
     /** Whoever takes it. Several that are equally good: then it is the page that asks which one, by the name that it has on a phone */
     static final String WHICH = "com.android.internal.app.ResolverActivity";
-    public ResolveInfo resolveIntent(Intent i, String type, int flags, int user) { return resolve(i, type, flags, sees()); }
-    ResolveInfo resolve(Intent i, String type, int flags, boolean links) {
-        List<ResolveInfo> l = activities(i, type, flags, links);
+    public ResolveInfo resolveIntent(Intent i, String type, int flags, int user) { return resolve(i, type, flags, false); }
+    ResolveInfo resolve(Intent i, String type, int flags, boolean goes) {
+        List<ResolveInfo> l = activities(i, type, flags, goes);
         if (l.isEmpty()) return null;
         ResolveInfo r = l.get(0), n = l.size() > 1 && i.getComponent() == null ? l.get(1) : null;
         if (n == null || r.system || r.priority != n.priority || r.isDefault != n.isDefault) return r;

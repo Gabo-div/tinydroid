@@ -68,7 +68,7 @@ An app comes in through the window, through `adb install`, or from a store insid
 
 Of an app that consists of several APKs, only the parts for the processor, the density and the languages of the device are installed. OBB files go to `Android/obb`. An update keeps the data of an app if both versions are signed with the same key.
 
-An app sees the other installed apps only if it declares `QUERY_ALL_PACKAGES` or was made for an older version than Android 11. What other apps can do for it, opening a link or taking a shared text, works in any case.
+An app sees the other installed apps that the `<queries>` of its manifest ask for, and the one that installed it, as on a phone. It sees all of them if it declares `QUERY_ALL_PACKAGES` or was made for an older version than Android 11. What other apps can do for it, opening a link or taking a shared text, works in any case.
 
 ## Developing with adb
 

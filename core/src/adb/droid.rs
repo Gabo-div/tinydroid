@@ -539,6 +539,8 @@ async fn logcat(cx: &Cx, a: &[String], fd: &Fds, stays: bool, env_tags: Option<S
                 if let Some(l) = l { if want(&l) { if !w.put(text(cx, &l, &form)).await { return 0; } n += 1; if n >= max { break; } } }
             }
             None => {
+                // all of it is read, or somebody has cleared the log: from here on, or else the wait below would be over at once, again and again, and nothing else would have a turn
+                at = ring().unwrap().head;
                 if !w.end().await || dump { break; }
                 if cx.leaving() {
                     if max != usize::MAX { keep.extend(["-m".into(), (max - n).to_string()]); }

@@ -7,7 +7,7 @@ use crate::vm::*;
 use std::rc::Rc;
 
 #[derive(Default)]
-pub struct Ui { pub bar: u8, pub text: (String, String), pub toast: Option<(String, u64)>, pub at: u64, /* say how many pictures there were in the last second */ pub meter: bool, /* and nothing about memory */ pub bare: bool, /* notifications */ pub notes: u32, /* the clock has twelve hours */ pub noon: bool, /* it begins on the right */ pub back: bool, seen: (u32, u64) }
+pub struct Ui { pub bar: u8, pub text: (String, String), pub toast: Option<(String, u64)>, pub at: u64, /* say how many pictures there were in the last second */ pub meter: bool, /* and nothing about memory */ pub bare: bool, /* what it says about that */ ram: [u64; 3], /* notifications */ pub notes: u32, /* the clock has twelve hours */ pub noon: bool, /* it begins on the right */ pub back: bool, seen: (u32, u64) }
 pub fn bar_h(vm: &Vm) -> i32 { 24 * vm.ext.fw.screen.dpi / 160 }
 
 /// Refresh clock and memory readout; damages the bar when the text changed.
@@ -23,8 +23,13 @@ pub fn tick(vm: &mut Vm) {
         let (n, since) = std::mem::replace(&mut vm.ext.fw.ui.seen, (vm.ext.fw.screen.seq, now));
         vm.ext.fw.screen.seq.wrapping_sub(n) as f64 * 1e9 / (now - since).max(1) as f64
     });
-    // the same number as in the title of the window
-    let ram = (!vm.ext.fw.ui.bare).then(|| { let (own, files) = match vm.host.shown() { (0, _) => { let (r, p) = vm.host.rss_kb(); (if p != 0 { p } else { r }, 0) } s => s }; (own, files, super::web::memory(vm)) });
+    // (the title of the window has it, too)
+    let ram = (!vm.ext.fw.ui.bare).then(|| {
+        let (own, files) = match vm.host.shown() { (0, _) => { let (r, p) = vm.host.rss_kb(); (if p != 0 { p } else { r }, 0) } s => s };
+        let (was, is) = (vm.ext.fw.ui.ram, [own, files, super::web::memory(vm)]);
+        vm.ext.fw.ui.ram = std::array::from_fn(|k| steady(was[k], is[k], [OWN, FILES, OWN][k]));
+        vm.ext.fw.ui.ram.into()
+    });
     let t = (clock, figures(rate, ram));
     if t != vm.ext.fw.ui.text { vm.ext.fw.ui.text = t; damage_bar(vm); }
 }
@@ -36,6 +41,11 @@ fn figures(rate: Option<f64>, ram: Option<(u64, u64, u64)>) -> String {
     let ram = ram.map(|(own, files, web)| [("", own, 1), ("cache ", files, 4096), ("web ", web, 1)].iter().filter(|x| x.1 >= x.2).map(|(n, kb, _)| format!("{n}{:.0} MB", *kb as f64 / 1024.)).collect::<Vec<_>>().join(" + "));
     [rate, ram].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("   ")
 }
+/// So much (KiB) our own memory, and that of files, has to be more or less before anybody hears of it
+const OWN: u64 = 768;
+const FILES: u64 = 3 << 10;
+/// What people read about memory stays as it `was` until it is clearly something else.
+fn steady(was: u64, is: u64, by: u64) -> u64 { if was != 0 && is != 0 && is.abs_diff(was) < (was / 64).max(by) { was } else { is } }
 /// `n`: 12, 24, or 0 for what the language of the device has
 pub fn hours(vm: &mut Vm, n: i32, back: bool) {
     use crate::natives::{bundle::{data, Chain}, world::Tag};
@@ -130,7 +140,7 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
 
 #[cfg(test)]
 mod tests {
-    use super::figures;
+    use super::{figures, steady, FILES, OWN};
     #[test]
     fn what_stands_beside_the_clock() {
         assert_eq!(figures(None, Some((39_000, 0, 0))), "38 MB");
@@ -143,5 +153,18 @@ mod tests {
         assert_eq!(figures(None, None), "");
         // not every host knows how much it is
         assert_eq!(figures(Some(30.), Some((0, 0, 0))), "30 fps");
+    }
+    /// Whenever this is painted it takes some memory by itself, and gives it back a moment later: at rest that would be a new picture every second or two.
+    #[test]
+    fn a_number_that_stands_still() {
+        assert_eq!([6600, 6800, 6500, 7100, 6000].map(|is| steady(6600, is, OWN)), [6600; 5]);
+        assert_eq!((steady(6600, 7500, OWN), steady(6600, 5700, OWN), steady(0, 300, OWN)), (7500, 5700, 300));
+        // in a big app something always comes and goes
+        assert_eq!((steady(600 << 10, 605 << 10, OWN), steady(600 << 10, 610 << 10, OWN)), (600 << 10, 610 << 10));
+        // the browser has ended
+        assert_eq!(steady(500, 0, OWN), 0);
+        // files are read, and leave again, all the time: they get a word when there are a lot of them, and not every now and then
+        assert_eq!([3400, 4400, 3300, 5200, 2100].map(|is| steady(3400, is, FILES)), [3400; 5]);
+        assert_eq!((steady(3400, 7000, FILES), steady(7000, 3400, FILES)), (7000, 3400));
     }
 }

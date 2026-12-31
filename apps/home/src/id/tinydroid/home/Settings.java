@@ -69,7 +69,7 @@ public class Settings extends Activity {
         t.setPadding(dp(20), 0, dp(20), dp(8));
         l.addView(t);
         section(l, tr("Device"));
-        row(l, "Wi-Fi", tr("Turn this off to see what apps do without a network."), false, Prefs::wifi, () -> Prefs.wifi(!Prefs.wifi()));
+        row(l, tr("Wi-Fi"), tr("Turn this off to see what apps do without a network."), false, Prefs::wifi, () -> Prefs.wifi(!Prefs.wifi()));
         row(l, tr("Language and time"), tr("Language, region, time zone and clock. Until you choose something, they are the same as on this computer."), false, null, () -> startActivity(new android.content.Intent().setClassName("android", "tinydroid.Place")));
         section(l, tr("Status bar"));
         row(l, tr("Show FPS"), tr("How many frames were really shown in the last second."), false, Prefs::meter, () -> Prefs.meter(!Prefs.meter()));

@@ -25,15 +25,15 @@ final class Radio {
     }
 
     // ---- the switch of the Wi-Fi: how it is stands in the settings of the device, and whoever changes them has turned it ----
-    /** As Android writes it down: 0 off, 1 on, 2 on although the device is in the airplane mode, 3 off because of that */
-    static boolean on() { String s = Settings.get().get("global", "wifi_on"); return "1".equals(s) || "2".equals(s); }
+    /** As Android writes it down: 0 off, 1 on, 2 on although the device is in the airplane mode, 3 off because of that; missing means on */
+    static boolean on() { String s = Settings.get().get("global", "wifi_on"); return s == null || "1".equals(s) || "2".equals(s); }
     static void wifi(boolean on) { Settings.get().put("global", "wifi_on", !on ? "0" : flying() ? "2" : "1"); }
     static boolean flying() { return "1".equals(Settings.get().get("global", "airplane_mode_on")); }
     /** The airplane mode has begun or ended. The Wi-Fi goes with it, unless somebody has turned it by itself. */
     static void flies() {
         boolean now = flying();
         String s = Settings.get().get("global", "wifi_on");
-        if (now ? "1".equals(s) : "2".equals(s) || "3".equals(s)) Settings.get().put("global", "wifi_on", now ? "3" : "1");
+        if (now ? s == null || "1".equals(s) : "2".equals(s) || "3".equals(s)) Settings.get().put("global", "wifi_on", now ? "3" : "1");
         news(new Intent(Intent.ACTION_AIRPLANE_MODE_CHANGED).putExtra("state", now), 26);
     }
     private static boolean was = true;
@@ -51,7 +51,7 @@ final class Radio {
         news(linked(), 24);
         Misc.Net.changed();
         WebEngine.main.post(() -> { for (int i = 0; i < WebEngine.pages.size(); i++) WebEngine.pages.valueAt(i).online(on); });
-        if (on) Loads.online();
+        if (on) new Handler(Boot.looper).post(Loads::online);
     }
     /** What apps hear of the network since the first Android */
     @SuppressWarnings("deprecation") static Intent linked() { return new Intent(ConnectivityManager.CONNECTIVITY_ACTION).putExtra(ConnectivityManager.EXTRA_NETWORK_INFO, Misc.Net.wifi()).putExtra(ConnectivityManager.EXTRA_NETWORK_TYPE, ConnectivityManager.TYPE_WIFI).putExtra(ConnectivityManager.EXTRA_NO_CONNECTIVITY, !Misc.online()); }

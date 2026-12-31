@@ -48,7 +48,10 @@ final class Adb {
                     return 0;
                 }
                 // it never sleeps, whatever is chosen
-                if (a.length == 4 && a[1].equals("power") && a[2].equals("stayon") && (a[3].equals("true") || a[3].equals("false"))) { Settings.get().put("global", "stay_on_while_plugged_in", a[3].equals("true") ? "7" : "0"); return 0; }
+                if (a.length == 4 && a[1].equals("power") && a[2].equals("stayon")) {
+                    String v = a[3].equals("true") ? "7" : a[3].equals("false") ? "0" : a[3].equals("ac") ? "1" : a[3].equals("usb") ? "2" : a[3].equals("wireless") ? "4" : null;
+                    if (v != null) { Settings.get().put("global", "stay_on_while_plugged_in", v); return 0; }
+                }
                 return a.length > 1 && (a[1].equals("wifi") || a[1].equals("data")) ? fail("usage: svc " + a[1] + " [enable|disable]") : a.length > 1 && a[1].equals("power") ? fail("svc: power is up to the computer that Tinydroid runs on") : fail("Available commands:\n    power\n    data\n    wifi");
             case "connectivity":
                 if (a.length == 2 && a[1].equals("airplane-mode")) { o.append(Radio.flying() ? "enabled\n" : "disabled\n"); return 0; }

@@ -47,14 +47,20 @@ public abstract class Settings extends Binder implements IContentProvider {
         if (s.length() == 0) FILE.delete(); else Apps.write(FILE, s.toString().getBytes());
     }
     synchronized String get(String table, String k) { String at = table + "/" + k; return at.equals(HELD) ? Integer.toString(Wm.user) : at.equals(BOARD) && !Misc.Ime.chosen().equals(Misc.Ime.OURS) ? Misc.Ime.chosen() : v.get(at); }
+    void held() { try { ((IContentService) Services.get("content")).notifyChange(new Uri[] { Uri.parse("content://settings/" + HELD) }, null, false, 0, 0, Build.VERSION.SDK_INT, "android"); } catch (RemoteException e) { } }
     void put(String table, String k, String x) {
         String at = table + "/" + k;
-        if (at.equals(HELD)) try { Wm.user(x == null ? "0" : x); } catch (NumberFormatException e) { return; }
-        else synchronized (this) {
+        if (at.equals(HELD)) {
+            // Wm.user notifies observers itself when the rotation actually changes
+            try { Wm.user(x == null ? "0" : x); } catch (NumberFormatException e) { }
+            return;
+        }
+        synchronized (this) {
             String old = x == null ? v.remove(at) : v.put(at, x);
-            if (Objects.equals(old, x)) return;
+            if (Objects.equals(old, x) && !at.equals(BOARD)) return;
             save();
         }
+        if (at.equals(BOARD)) { String id = x == null ? Misc.Ime.OURS : x; if (Misc.Ime.all().contains(id)) Misc.Ime.choose(id); }
         if (at.equals("system/font_scale") || at.equals("secure/ui_night_mode")) Atm.get().follow(true);
         if (at.equals("system/time_12_24")) Boot.counts();
         if (at.equals("global/airplane_mode_on")) Radio.flies();

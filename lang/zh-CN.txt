@@ -203,6 +203,9 @@ The number in the status bar does not include the RAM of this browser. It is sho
 Device
 设备
 
+Wi-Fi
+Wi-Fi
+
 Turn this off to see what apps do without a network.
 关闭后可以看到应用在没有网络时的表现。
 

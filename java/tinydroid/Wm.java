@@ -278,6 +278,7 @@ public abstract class Wm extends IWindowManager.Stub {
         Atm.get().follow();
         if (s.isEmpty() && Sys.display()[4] != r) { user = was; Sys.host("toast 3000 " + (r == 1 ? tr("This app only works in portrait") : tr("This app only works in landscape"))); return; }
         Prefs.held(r);
+        if (user != was) Settings.get().held();
     }
     private static IBinder owner(Win w) { while (w.parent != null) w = w.parent; return w.a.token; }
     /** The device is held another way. The windows of this activity get their new places, or without one those that belong to none. */
@@ -597,14 +598,14 @@ public abstract class Wm extends IWindowManager.Stub {
         int k = r < 0 ? Sys.display()[4] : r;
         new Handler(Boot.looper).post(() -> {
             if (!frozen) { before = user; frozen = true; }
-            if (user != k) { user = k; Atm.get().follow(); }
+            if (user != k) { user = k; Atm.get().follow(); Settings.get().held(); }
         });
     }
     public void thawRotation() {
         new Handler(Boot.looper).post(() -> {
             if (!frozen) return;
             frozen = false;
-            if (user != before) { user = before; Atm.get().follow(); }
+            if (user != before) { user = before; Atm.get().follow(); Settings.get().held(); }
         });
     }
     public boolean isRotationFrozen() { return frozen; }
@@ -635,7 +636,7 @@ public abstract class Wm extends IWindowManager.Stub {
     // ---- IWindowManager ----
     private static final String[] SCALES = { "window_animation_scale", "transition_animation_scale", "animator_duration_scale" };
     private final ArrayList<IWindowSessionCallback> cbs = new ArrayList<>();
-    /** How much longer than usual an animation takes (0: window, 1: transition, 2: animator). 0: off, as people have it who test an app. */
+    /** How much longer than usual an animation takes (0: window, 1: transition, 2: animator). 0: off, as people have it who test an app */
     static float scale(int w) {
         if (Probe.still()) return 0;
         String s = w >= 0 && w < SCALES.length ? Settings.get().get("global", SCALES[w]) : null;

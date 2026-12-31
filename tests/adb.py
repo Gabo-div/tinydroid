@@ -631,6 +631,7 @@ def wifi(d):
     turns('Wi-Fi in the air', 'svc wifi enable', ['2', '1', '0'], *ON); turns('down again', f'{air} disable', ['1', '0', '0'], 'net airplane false'); online('down again: there is a network', True)
     turns('off on the ground', 'svc wifi disable', ['0', '0', '0'], *OFF); turns('off in the air', f'{air} enable', ['0', '1', '0'], 'net airplane true'); turns('off after the flight', f'{air} disable', ['0', '0', '0'], 'net airplane false'); online('off after the flight: there is none', False)
     turns('by the settings', 'settings put global wifi_on 1', ['1', '0', '0'], *ON); online('by the settings: there is a network', True)
+    d.sh('settings delete global wifi_on'); online('deleted wifi_on stays online', True); d.sh('settings put global wifi_on 1')
     for c, code in (('svc wifi', 1), ('svc data maybe', 1), (f'{air} maybe', 255)): d.says(f'no: {c}', code, r'\[enable\|disable\]', 'shell', c)
     # pages, if there is a browser for them
     if os.environ.get('TINYDROID_BROWSER') or any(shutil.which(x) for x in ('google-chrome', 'google-chrome-stable', 'chromium', 'chromium-browser')):
@@ -743,7 +744,7 @@ def looks(d):
     held = lambda: (d.out('settings get system user_rotation'), re.findall('mCurrentOrientation=(.)', d.out('dumpsys display')))
     d.sh('cmd window user-rotation lock 1'); d.eq('lying', app(), 'light light 1.0 28.0 lying'); d.eq('and everybody knows it', held(), ('1', ['1']))
     d.sh('settings put system accelerometer_rotation 0; settings put system user_rotation 0'); d.eq('upright again, by the settings', app(), 'light light 1.0 28.0 upright'); d.eq('and that, too', held(), ('0', ['0']))
-    d.eq('it stays on', (d.sh('svc power stayon true'), d.out('settings get global stay_on_while_plugged_in'), d.sh('svc power stayon false'), d.out('settings get global stay_on_while_plugged_in')), ((0, ''), '7', (0, ''), '0'))
+    d.eq('it stays on', (d.sh('svc power stayon true'), d.out('settings get global stay_on_while_plugged_in'), d.sh('svc power stayon usb'), d.out('settings get global stay_on_while_plugged_in'), d.sh('svc power stayon ac'), d.out('settings get global stay_on_while_plugged_in'), d.sh('svc power stayon wireless'), d.out('settings get global stay_on_while_plugged_in'), d.sh('svc power stayon false'), d.out('settings get global stay_on_while_plugged_in')), ((0, ''), '7', (0, ''), '2', (0, ''), '1', (0, ''), '4', (0, ''), '0'))
     d.eq('copied', (d.sh("cmd clipboard set text 'a\u00f1  b'"), d.sh('cmd clipboard get text')), ((0, ''), (0, 'a\u00f1  b'))); d.sh('input tap 200 540; input keyevent 279'); d.ok('and pasted', d.until(lambda: 'text="a\u00f1  b"' in d.out('uiautomator dump /dev/tty')), d.out('uiautomator dump /dev/tty'))
     d.open(REL); d.eq('released: what was copied, and something else', (d.sh('cmd clipboard get text'), d.sh('cmd clipboard set text c'), d.sh('cmd clipboard get text')), ((0, 'a\u00f1  b'), (0, ''), (0, 'c')))
     d.open(DEV); d.eq('the next app has that, too', d.out('cmd clipboard get text'), 'c'); d.eq('an empty one', (d.sh("cmd clipboard set text ''"), d.sh('cmd clipboard get text')), ((0, ''), (0, '')))

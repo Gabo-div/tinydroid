@@ -126,10 +126,21 @@ public final class Misc {
         int req = 1;
         /** Whoever wants to hear about the network, by what he has asked for */
         private static final java.util.LinkedHashMap<NetworkRequest, Messenger> ears = new java.util.LinkedHashMap<>();
-        /** Tell the callback right away about the only network. */
-        private NetworkRequest ask(NetworkCapabilities c, Messenger m, NetworkRequest.Type t) {
+        private static final java.util.LinkedHashMap<android.app.PendingIntent, NetworkRequest> pend = new java.util.LinkedHashMap<>();
+        private static boolean fits(NetworkRequest r) { return r.networkCapabilities == null || r.networkCapabilities.satisfiedByNetworkCapabilities(caps()); }
+        /** Tell the callback right away if the only network satisfies what was asked for; otherwise wait up to `to` ms. */
+        private NetworkRequest ask(NetworkCapabilities c, Messenger m, int to, NetworkRequest.Type t) {
             NetworkRequest r = new NetworkRequest(c == null ? caps() : c, -1, req++, t);
-            if (m != null) synchronized (ears) { ears.put(r, m); if (online()) tell(r, m, ConnectivityManager.CALLBACK_AVAILABLE); }
+            if (m != null) {
+                boolean met = online() && fits(r);
+                synchronized (ears) { ears.put(r, m); }
+                if (met) tell(r, m, ConnectivityManager.CALLBACK_AVAILABLE);
+                else if (to > 0) new Handler(Boot.looper).postDelayed(() -> {
+                    boolean drop;
+                    synchronized (ears) { drop = ears.containsKey(r) && !(online() && fits(r)); if (drop) ears.remove(r); }
+                    if (drop) tell(r, m, ConnectivityManager.CALLBACK_UNAVAIL);
+                }, to);
+            }
             return r;
         }
         private static void tell(NetworkRequest r, Messenger m, int what) {
@@ -138,11 +149,32 @@ public final class Misc {
             Message x = Message.obtain(); x.what = what; x.arg1 = 0; x.setData(b);
             try { m.send(x); } catch (RemoteException e) { }
         }
+        private static void fire(android.app.PendingIntent op, NetworkRequest r) {
+            try { op.send(Boot.thread.getApplication(), 0, new Intent().putExtra(ConnectivityManager.EXTRA_NETWORK, N).putExtra(ConnectivityManager.EXTRA_NETWORK_REQUEST, r)); } catch (android.app.PendingIntent.CanceledException | RuntimeException e) { }
+        }
         /** The only network has gone, or is there again. */
-        static void changed() { synchronized (ears) { ears.forEach((r, m) -> tell(r, m, online() ? ConnectivityManager.CALLBACK_AVAILABLE : ConnectivityManager.CALLBACK_LOST)); } }
+        static void changed() {
+            boolean up = online();
+            ArrayList<java.util.Map.Entry<NetworkRequest, Messenger>> ms;
+            ArrayList<java.util.Map.Entry<android.app.PendingIntent, NetworkRequest>> ps;
+            synchronized (ears) { ms = new ArrayList<>(ears.entrySet()); }
+            synchronized (pend) { ps = new ArrayList<>(pend.entrySet()); }
+            for (java.util.Map.Entry<NetworkRequest, Messenger> e : ms) if (fits(e.getKey())) tell(e.getKey(), e.getValue(), up ? ConnectivityManager.CALLBACK_AVAILABLE : ConnectivityManager.CALLBACK_LOST);
+            if (up) for (java.util.Map.Entry<android.app.PendingIntent, NetworkRequest> e : ps) if (fits(e.getValue())) fire(e.getKey(), e.getValue());
+        }
         public void releaseNetworkRequest(NetworkRequest r) { synchronized (ears) { ears.remove(r); } }
-        public NetworkRequest requestNetwork(NetworkCapabilities c, Messenger m, int to, IBinder b, int legacy, String pkg) { return ask(c, m, c == null ? NetworkRequest.Type.TRACK_DEFAULT : NetworkRequest.Type.REQUEST); }
-        public NetworkRequest listenForNetwork(NetworkCapabilities c, Messenger m, IBinder b, String pkg) { return ask(c, m, NetworkRequest.Type.LISTEN); }
+        public NetworkRequest requestNetwork(NetworkCapabilities c, Messenger m, int to, IBinder b, int legacy, String pkg) { return ask(c, m, to, c == null ? NetworkRequest.Type.TRACK_DEFAULT : NetworkRequest.Type.REQUEST); }
+        public NetworkRequest listenForNetwork(NetworkCapabilities c, Messenger m, IBinder b, String pkg) { return ask(c, m, 0, NetworkRequest.Type.LISTEN); }
+        public NetworkRequest pendingRequestForNetwork(NetworkCapabilities c, android.app.PendingIntent op, String pkg) {
+            NetworkRequest r = new NetworkRequest(c == null ? caps() : c, -1, req++, NetworkRequest.Type.REQUEST);
+            if (op != null) { synchronized (pend) { pend.put(op, r); } if (online() && fits(r)) fire(op, r); }
+            return r;
+        }
+        public void pendingListenForNetwork(NetworkCapabilities c, android.app.PendingIntent op, String pkg) {
+            NetworkRequest r = new NetworkRequest(c == null ? caps() : c, -1, req++, NetworkRequest.Type.LISTEN);
+            if (op != null) { synchronized (pend) { pend.put(op, r); } if (online() && fits(r)) fire(op, r); }
+        }
+        public void releasePendingNetworkRequest(android.app.PendingIntent op) { if (op != null) synchronized (pend) { pend.remove(op); } }
     }
     /** Nobody saves data here, so an app may load what it likes in the background, too */
     public abstract static class Policy extends INetworkPolicyManager.Stub { public int getRestrictBackgroundByCaller() { return ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED; } }
@@ -258,7 +290,7 @@ public final class Misc {
             final String id;
             private IInputMethod k;
             Own(String id) { this.id = id; }
-            public void connected(ComponentName n, IBinder b, boolean dead) { new Handler(Boot.looper).post(() -> { if (own != this) return; if (b == null) { own = null; return; } k = IInputMethod.Stub.asInterface(Realm.see(b)); starts(); }); }
+            public void connected(ComponentName n, IBinder b, boolean dead) { new Handler(Boot.looper).post(() -> { if (own != this) return; if (b == null) { own = null; if (id.equals(Settings.get().get("secure", "default_input_method"))) Settings.get().put("secure", "default_input_method", OURS); return; } k = IInputMethod.Stub.asInterface(Realm.see(b)); starts(); }); }
             /** It hears where it writes from now on. */
             void starts() { if (k != null && ei != null) try { k.startInput(new Binder(), ic, lacks, ei, false, false); } catch (RemoteException e) { } }
         }

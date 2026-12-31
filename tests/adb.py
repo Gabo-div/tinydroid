@@ -465,6 +465,34 @@ def named(d):
             d.like(f'{n}: adb devices', rf'^{d.name}\s.* model:' + re.sub(r'\W', '_', n) + ' ', d.a('devices', '-l', dev=False)[1]); d.eq(f'{n}: the settings', d.out('getprop ro.product.model; settings get global device_name; settings get secure bluetooth_name').split('\n'), [n] * 3); d.eq(f'{n}: its page', page(), n); d.p.terminate(); d.p.wait()
         for x in ('', ' a', '-a', '--serve', 'a;b', 'a=b', 'a\nb', 'a<b', '\u00f1', 'x' * 31):
             r = subprocess.run([*d.args, '--name', x, '--script', 'wait 1'], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=60); d.eq(f'no name: {x!r}', (r.returncode, r.stderr[:12]), (2, '--name wants'))
+def home(d):
+    """The home screen is one view that draws all apps. Whoever looks for something to press finds each of them all the same, as in a launcher that has a view for each"""
+    H, KEYS = 'id.tinydroid.beside', ('clickable', 'long-clickable', 'focusable', 'enabled')
+    def icons(more=()):
+        """What `uiautomator dump` has of each: its text, where it is, and more"""
+        s = d.out('uiautomator dump /sdcard/x.xml > /dev/null; cat /sdcard/x.xml'); g = [x for x in XML.fromstring(s).iter('node') if x.get('class') == 'android.widget.ScrollView']
+        return [(x.get('text'), [int(v) for v in re.findall(r'\d+', x.get('bounds'))], *(x.get(k) for k in more)) for x in (g[0][0] if g else ())]
+    def tap(b): d.sh(f'input tap {(b[0] + b[2]) // 2} {(b[1] + b[3]) // 2}')
+    page = lambda p: bool(d.until(lambda: f'{HOME}/{HOME}.{p}}}' in d.out('dumpsys window | grep mCurrentFocus'))); begin = lambda: (d.sh(f'am force-stop {DEV}; am start -a android.intent.action.MAIN -c android.intent.category.HOME'), d.front(HOME), page('Home'))
+    begin(); l = icons(('class', 'package', *KEYS)); d.eq('each app, and what opens a file', [x[0] for x in l], ['Dev', 'Dev', 'Dev', 'Files', 'Settings', 'Open APK'])
+    d.eq('they are what other launchers have', {x[2:] for x in l[:-1]}, {('android.widget.TextView', HOME, *['true'] * 4)}); d.eq('one of them has no menu', [x[2:] for x in l[-1:]], [('android.widget.TextView', HOME, 'true', 'false', 'true', 'true')])
+    d.eq('in rows of four', [(b[0] - l[0][1][0], b[1] - l[0][1][1], b[2] - b[0], b[3] - b[1]) for _, b, *_ in l], [(i % 4 * 168, i // 4 * 200, 168, 200) for i in range(len(l))])
+    def opens(b): begin(); tap(b); return d.until(lambda: next((p for p in (DEV, REL, 'id.tinydroid.other') if d.sh(f'pidof {p}')[0] == 0), None))
+    d.eq('a finger there opens that one', {opens(x[1]) for x in l[:3]}, {DEV, REL, 'id.tinydroid.other'}); begin()
+    if len(l) == 6: tap(l[4][1]); d.ok('and the settings', page('Settings'), d.out('dumpsys window | grep mCurrentFocus'))
+    # whoever has the keys is where they have gone to
+    begin(); there = lambda: [i for i, x in enumerate(icons(('focused',))) if x[2] == 'true']; d.sh('input keyevent 22'); a = there(); d.sh('input keyevent 22'); b = there(); d.sh('input keyevent 20'); c = there(); d.eq('the keys go from one to the next', (len(a), b, c), (1, [a[0] + 1] if a else a, [min(a[0] + 5, 5)] if a else a))
+    # a tool that never touches the screen
+    d.a('install', '-r', helper()); ask = lambda q, n=[0]: d.out(f'am instrument -w -e ask "{q}" {H}/.Helper').removeprefix('INSTRUMENTATION_RESULT: saw=').split('\n')[0]
+    begin(); d.like('a helper reads them', r'\|Dev\|Dev\|Dev\|Files\|Settings\|Open APK$', ask('tree')); d.eq('it holds one', ask('hold Dev'), 'true'); d.ok('and there is its menu', d.until(lambda: ask('tree').endswith('|Open|Clear data|Uninstall')), ask('tree')); d.sh('input keyevent 4')
+    d.eq('it hears when something is another one', ask('changes Apps input keyevent 21'), 'true'); d.eq('it presses one', ask('click settings'), 'true'); d.ok('and that opens', page('Settings'), d.out('dumpsys window | grep mCurrentFocus'))
+    # there is not always room for all, and in some languages one begins at the other side
+    with d.away():
+        d.go('--size', '720x800', '--locale', 'ar'); page('Home'); l = icons(); d.eq('only those that are to be seen, from the right', [x[1][0] for x in l], [528, 360, 192, 24]); d.ok('and only what is to be seen of them', l and all(b[3] <= 800 for _, b in l), l); y = l[0][1][1] if l else 600
+        d.sh(f'input swipe 360 790 360 {y - 300} 300'); m = d.until(lambda: (lambda x: len(x) == 2 and x)(icons())); d.eq('the others, when somebody goes there', [x[1][0] for x in m or ()], [528, 360]); d.ok('and nothing above the list', m and all(b[1] >= y for _, b in m), (y, m))
+        if m: tap(m[0][1]); d.ok('a finger there opens that one, too', page('Settings'), d.out('dumpsys window | grep mCurrentFocus'))
+        d.p.terminate(); d.p.wait()
+
 def network(d):
     """Where the computer is for an app, `adb reverse` and `adb forward`"""
     import http.server, socketserver
@@ -912,7 +940,7 @@ def decoder():
     """core/examples/avc.rs, which makes pictures of a stream"""
     if not getattr(decoder, 'at', None): subprocess.run(['cargo', 'build', '--profile', 'quick', '-q', '-p', 'tinydroid-core', '--example', 'avc'], cwd=HERE, check=True, capture_output=True); decoder.at = f'{HERE}/target/quick/examples/avc'
     return decoder.at
-PARTS = (quiet, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, film, record, network, wifi, streams, tools)
+PARTS = (quiet, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, home, film, record, network, wifi, streams, tools)
 def helper():
     """tests/beside, as people get it"""
     o, src = f'{HERE}/target/beside.apk', f'{HERE}/tests/beside'

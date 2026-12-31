@@ -7,12 +7,12 @@ import android.os.*;
 import android.os.Process;
 import android.system.*;
 import android.view.*;
-import android.view.accessibility.AccessibilityNodeInfo;
+import android.view.accessibility.*;
 import java.io.*;
 
 /**
- * What tools for tests bring along: a package with nothing to show, started with `am instrument`, that looks at the app in front. It says what it sees and ends, or, with `-e socket NAME`, answers
- * one question for each connection, with calls that never wait for longer than they are told. `-e port N`: the same for whoever connects to this port.
+ * What tools for tests bring along: a package with nothing to show, started with `am instrument`, that looks at the app in front. It says what it sees (or answers `-e ask QUESTION`) and ends, or,
+ * with `-e socket NAME`, answers one question for each connection, with calls that never wait for longer than they are told. `-e port N`: the same for whoever connects to this port.
  */
 public final class Helper extends Instrumentation {
     private Bundle args;
@@ -22,7 +22,7 @@ public final class Helper extends Instrumentation {
         Bundle b = new Bundle();
         String name = args.getString("socket"), port = args.getString("port");
         if (port != null) { serve(Integer.parseInt(port)); return; }
-        if (name == null) { b.putString("saw", ask("tree", null)); finish(7, b); return; }
+        if (name == null) { b.putString("saw", ask(args.getString("ask", "tree"), null)); finish(7, b); return; }
         try (LocalServerSocket s = new LocalServerSocket(name)) {
             b.putString("ready", name); b.putString("secret", args.getString("secret"));
             sendStatus(2, b);
@@ -73,6 +73,10 @@ public final class Helper extends Instrumentation {
                 case "open": getContext().startActivity(getContext().getPackageManager().getLaunchIntentForPackage(w[1])); return "opens";
                 // one has been told to go, and the next one is asked for before it has gone
                 case "instead": { String[] p = w[1].split(" "); try (InputStream i = new ParcelFileDescriptor.AutoCloseInputStream(getUiAutomation().executeShellCommand("am force-stop " + p[0]))) { while (i.read() >= 0) { } } return ask("open " + p[1], null); }
+                // by what stands on it, for whoever knows no names of views
+                case "click": case "hold": return "" + root().findAccessibilityNodeInfosByText(w[1]).get(0).performAction(q.startsWith("hold") ? AccessibilityNodeInfo.ACTION_LONG_CLICK : AccessibilityNodeInfo.ACTION_CLICK);
+                // does the view with this description say that something in it is another one after this command? Tools wait for that, and forget what they knew
+                case "changes": { String[] p = w[1].split(" ", 2); return "" + (getUiAutomation().executeAndWaitForEvent(() -> getUiAutomation().executeShellCommand(p[1]), e -> e.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && (e.getContentChangeTypes() & AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE) != 0 && p[0].contentEquals(e.getContentDescription() == null ? "" : e.getContentDescription()), 5000) != null); }
                 case "press": return "" + root().findAccessibilityNodeInfosByViewId(w[1]).get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
                 case "tap": { String[] p = w[1].split(" "); long t = SystemClock.uptimeMillis(); boolean y = true; for (int a = 0; a < 2; a++) { MotionEvent e = MotionEvent.obtain(t, SystemClock.uptimeMillis(), a, Float.parseFloat(p[0]), Float.parseFloat(p[1]), 0); e.setSource(InputDevice.SOURCE_TOUCHSCREEN); y &= getUiAutomation().injectInputEvent(e, true); } return "" + y; }
                 // tools often look for a moment at what a key has done before they answer

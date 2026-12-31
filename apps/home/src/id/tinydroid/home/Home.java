@@ -9,6 +9,7 @@ import android.graphics.drawable.*;
 import android.os.*;
 import android.text.TextUtils;
 import android.view.*;
+import android.view.accessibility.*;
 import android.widget.*;
 import java.util.*;
 import tinydroid.Apps;
@@ -170,11 +171,11 @@ public class Home extends Activity {
         final Cells c;
         // (the focus is for what is in it)
         Grid(Context x) { super(x); setFocusable(false); setVerticalScrollBarEnabled(false); c = new Cells(x); addView(c, new FrameLayout.LayoutParams(-1, -2)); }
-        void fill() { c.find(); c.requestLayout(); c.invalidate(); }
+        void fill() { c.find(); c.requestLayout(); c.invalidate(); c.told(); }
     }
     class Cells extends View {
         final Paint p = new Paint(3), t = new Paint(1), s = new Paint(1);
-        final Rect src = new Rect(); final RectF dst = new RectF();
+        final Rect cell = new Rect(); final RectF dst = new RectF();
         final int H = dp(100); int down = -1;
         /** Where a finger came down */
         float fx, fy;
@@ -186,7 +187,9 @@ public class Home extends Activity {
         private boolean back() { return getLayoutDirection() == LAYOUT_DIRECTION_RTL; }
         int count() { return apps.size() + waiting + 1; }
         String id(Apps.App a) { return a.pkg + "/" + a.main; }
-        void choose(int i) { at = i; chosen = i < apps.size() ? id(apps.get(i)) : "+"; }
+        String name(int i) { return i < apps.size() ? apps.get(i).label : i == count() - 1 ? tr("Open APK") : tr("Installing"); }
+        void place(int i, Rect r) { int w = getWidth() / 4, x = (back() ? 3 - i % 4 : i % 4) * w, y = i / 4 * H; r.set(x, y, x + w, y + H); }
+        void choose(int i) { at = i; chosen = i < apps.size() ? id(apps.get(i)) : "+"; told(); }
         /** Where is it now? If it is gone, the one that has taken its place is next. */
         void find() {
             at = chosen.isEmpty() ? 0 : Math.min(chosen.equals("+") ? count() : at, count() - 1);
@@ -198,14 +201,14 @@ public class Home extends Activity {
         @Override protected void onDraw(Canvas c) {
             int w = getWidth() / 4, i56 = dp(56);
             for (int i = 0; i < count(); i++) {
-                int x = (back() ? 3 - i % 4 : i % 4) * w, y = i / 4 * H, cx = x + w / 2, top = y + dp(8);
+                place(i, cell);
+                int x = cell.left, y = cell.top, cx = x + w / 2, top = y + dp(8);
                 dst.set(cx - i56 / 2f, top, cx + i56 / 2f, top + i56);
                 if (i == down) { p.setColor(0x14000000); c.drawRoundRect(x + dp(2), y + dp(2), x + w - dp(2), y + H - dp(4), dp(14), dp(14), p); }
                 if (i == at && isFocused()) { p.setColor(Browse.BLUE); p.setStyle(Paint.Style.STROKE); p.setStrokeWidth(dp(3)); c.drawRoundRect(x + dp(2), y + dp(2), x + w - dp(2), y + H - dp(1), dp(14), dp(14), p); p.setStyle(Paint.Style.FILL); }
-                String n, m = "";
+                String n = name(i), m = "";
                 if (i < apps.size()) {
                     Apps.App a = apps.get(i);
-                    n = a.label;
                     int r = a.ram();
                     if (r > 0) m = Math.round(r / 1024f) + " MB";
                     if (own(a)) { if (a.file.equals("/files")) files(c); else knobs(c); c.drawText(n, cx, top + i56 + dp(17), t); continue; }
@@ -215,7 +218,6 @@ public class Home extends Activity {
                     if (b != null) c.drawBitmap(b, null, dst, p); else { p.setColor(0xffd5e3fb); c.drawRoundRect(dst, dp(14), dp(14), p); }
                 } else {
                     boolean add = i == count() - 1;
-                    n = add ? tr("Open APK") : tr("Installing");
                     p.setColor(add ? 0xffe4edfc : 0xffd5e3fb);
                     c.drawRoundRect(dst, dp(16), dp(16), p);
                     p.setColor(0xff1f57c3);
@@ -284,7 +286,44 @@ public class Home extends Activity {
         @Override protected void onFocusChanged(boolean on, int d, Rect r) {
             super.onFocusChanged(on, d, r);
             if (on) post(this::show); else { h.removeCallbacks(hold); down = -1; }
-            invalidate();
+            invalidate(); told();
+        }
+        /** What somebody knows of the parts is not so any more. */
+        void told() {
+            if (!getContext().getSystemService(AccessibilityManager.class).isEnabled()) return;
+            AccessibilityEvent e = AccessibilityEvent.obtain(AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED);
+            e.setContentChangeTypes(AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE);
+            sendAccessibilityEventUnchecked(e);
+        }
+        private Parts parts;
+        @Override public AccessibilityNodeProvider getAccessibilityNodeProvider() { return parts == null ? parts = new Parts() : parts; }
+        /** For whoever looks for views and not at the picture, as tools for tests do: one for each app, like those of other launchers. */
+        class Parts extends AccessibilityNodeProvider {
+            @Override public AccessibilityNodeInfo createAccessibilityNodeInfo(int i) {
+                if (i == HOST_VIEW_ID) { AccessibilityNodeInfo n = AccessibilityNodeInfo.obtain(Cells.this); onInitializeAccessibilityNodeInfo(n); n.setFocused(false); for (int k = 0; k < count(); k++) n.addChild(Cells.this, k); return n; }
+                if (i < 0 || i >= count()) return null;
+                AccessibilityNodeInfo n = AccessibilityNodeInfo.obtain(Cells.this, i);
+                n.setParent(Cells.this); n.setPackageName(getContext().getPackageName()); n.setClassName("android.widget.TextView"); n.setText(name(i));
+                n.setEnabled(true); n.setImportantForAccessibility(true); n.setFocusable(true); n.setFocused(i == at && isFocused());
+                if (i < apps.size() || i == count() - 1) { n.setClickable(true); n.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_CLICK); }
+                if (i < apps.size()) { n.setLongClickable(true); n.addAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_LONG_CLICK); }
+                Rect r = new Rect(), seen = new Rect(); int[] o = new int[2];
+                place(i, r); n.setBoundsInParent(r); n.setVisibleToUser(getLocalVisibleRect(seen) && r.intersect(seen));
+                getLocationOnScreen(o); r.offset(o[0], o[1]); n.setBoundsInScreen(r);
+                return n;
+            }
+            @Override public boolean performAction(int i, int what, Bundle b) {
+                if (i == HOST_VIEW_ID) return performAccessibilityAction(what, b);
+                if (what == AccessibilityNodeInfo.ACTION_CLICK && i < count()) { go(i); return true; }
+                if (what == AccessibilityNodeInfo.ACTION_LONG_CLICK && i < apps.size()) { menu(apps.get(i)); return true; }
+                return false;
+            }
+            @Override public List<AccessibilityNodeInfo> findAccessibilityNodeInfosByText(String t, int i) {
+                List<AccessibilityNodeInfo> l = new ArrayList<>();
+                for (int k = 0; k < count(); k++) if ((i == HOST_VIEW_ID || i == k) && name(k).toLowerCase().contains(t.toLowerCase())) l.add(createAccessibilityNodeInfo(k));
+                return l;
+            }
+            @Override public AccessibilityNodeInfo findFocus(int what) { return what == AccessibilityNodeInfo.FOCUS_INPUT && isFocused() ? createAccessibilityNodeInfo(at) : null; }
         }
     }
     static class Gauge extends View {

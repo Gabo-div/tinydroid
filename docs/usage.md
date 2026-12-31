@@ -98,6 +98,8 @@ Every app gets a new process of Tinydroid. `adb` stays connected over that, and 
 
 A helper that runs beside the app ends with it, too. If it listens at a port that somebody has called from the computer, it begins anew beside the next app, and whoever calls meanwhile waits until it is there. The same goes for one that has taken its place. So Maestro can stop one app and open another.
 
+The home screen is drawn by one view, but for such tools each app on it is a view with its name, as in other launchers. `tapOn: "Calculator"` opens it, and a long press its menu.
+
 Nobody sees a keyboard on the screen, but for `adb` and for tests there is one where a phone has it: after a tap into a field, the first `input keyevent BACK` closes it and does nothing else. `dumpsys input_method` says `mInputShown=true` until then.
 
 There is no debugger (JDWP) yet: "Run" in Android Studio works, "Debug" does not.

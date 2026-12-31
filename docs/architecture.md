@@ -315,6 +315,8 @@ There is no database of packages: `Pm.java` reads manifests straight from the AP
 
 `Installer.java` serves `PackageInstaller` sessions. What an app hands in is checked (complete, signature, processor, version), then `Install.java` asks the user. An app hears the truth about who has installed it.
 
+`Queries.java` has the rules of Android 11 about which other apps an app sees. `Pm.sees` is the one place that decides. The manifest of the app is read when it asks about others for the first time, or when one comes or goes, and those of the others only if it asks for what they open or for their providers; nothing of that is written down.
+
 When several activities take an intent equally well, `Pm.resolveIntent` answers with `ResolverActivity`, and `Atm` shows the sheet of `Share.java`.
 
 ### Work for later, accounts, permissions

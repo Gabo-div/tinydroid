@@ -135,6 +135,9 @@ public final class Apps {
     /** An APK or a folder of them (`Bundles.order`) that was checked gets its place among the apps, that of an older version if there is one. `from`: the app that brought it */
     static App place(File apk, String pkg, String from) {
         App old = find(pkg);
+        // who sees it hears that it has come. Another version is news for whoever has brought it, too, whether he sees it or not
+        String by = from != null || old == null ? from : from(old);
+        boolean brought = old != null && Pm.get().app != null && Pm.get().app.packageName.equals(by), saw = old != null && Pm.get().sees(old);
         boolean parts = apk.isDirectory();
         File to = new File(Bundles.IN, parts ? pkg : pkg + ".apk");
         to.getParentFile().mkdirs();
@@ -149,8 +152,8 @@ public final class Apps {
         if (from != null) write(new File(DIR, key(a.file) + ".from"), from.getBytes());
         turn++;
         Pm.get().changed(pkg);
-        Am.get().news(Intent.ACTION_PACKAGE_ADDED, pkg, old != null);
-        if (old != null) Am.get().news(Intent.ACTION_PACKAGE_REPLACED, pkg, true);
+        if (brought || Pm.get().sees(a)) Am.get().news(Intent.ACTION_PACKAGE_ADDED, pkg, old != null);
+        if (brought || saw) Am.get().news(Intent.ACTION_PACKAGE_REPLACED, pkg, true);
         return a;
     }
     /** The app that has really brought this one, as long as it is there. Null for everything else: a file that somebody has opened from outside, adb, the system */
@@ -170,6 +173,7 @@ public final class Apps {
             if (other(file, a)) { why = tr("Its signature doesn't match the {0} that is already installed.", a.label); break; }
             rm(state(pkg)); rm(new File("/data/app-lib/" + pkg)); forget(a); moved(a.file, file);
             rm(new File(a.file));
+            Pm.get().changed(pkg);
         }
         if (why == null) return null;
         rm(f);
@@ -229,7 +233,7 @@ public final class Apps {
             File f = new File(file);
             PackageParser.Package p = new PackageParser().parsePackage(f, 0);
             App a = new App();
-            a.file = file; a.main = ""; a.size = Bundles.size(file);
+            a.file = file; a.main = ""; a.size = Bundles.size(file); a.time = f.lastModified();
             // (before its name: should that be another language by then, the app is asked once more)
             String in = tongues();
             Bitmap b = face(a, p, file);
@@ -261,6 +265,7 @@ public final class Apps {
     /** What is known about an app that is not there any more, or not as it was */
     static void lost(String file) { for (String e : new String[] { ".txt", ".png", ".ram", ".end", ".act", ".from", ".now" }) new File(DIR, key(file) + e).delete(); }
     public static void remove(App a) {
+        boolean saw = Pm.get().sees(a), brought = Pm.get().app.packageName.equals(from(a));
         clear(a);
         rm(new File("/data/app-lib/" + a.pkg));
         forget(a);
@@ -271,8 +276,8 @@ public final class Apps {
         turn++;
         Sys.host("removed " + a.file);
         Pm.get().changed(a.pkg);
-        Am.get().news(Intent.ACTION_PACKAGE_REMOVED, a.pkg, false);
-        Am.get().news(Intent.ACTION_PACKAGE_FULLY_REMOVED, a.pkg, false);
+        if (saw || brought) Am.get().news(Intent.ACTION_PACKAGE_REMOVED, a.pkg, false);
+        if (saw) Am.get().news(Intent.ACTION_PACKAGE_FULLY_REMOVED, a.pkg, false);
     }
     static ActivityInfo info(App a) {
         ActivityInfo i = new ActivityInfo();

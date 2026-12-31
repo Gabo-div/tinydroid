@@ -137,6 +137,9 @@ is "ANDROID_LOG_TAGS gives way to a filter on the line" "I/other   : noise" bash
 (timeout 6 $ADB -s localhost:$P logcat -v raw -s live:V > $D/live 2>&1 &) ; sleep 1.5; a shell "log -t live first; log -t dead other; log -t live second"; sleep 1.5
 is "logcat live" "first second" bash -c "grep -v beginning $D/live | xargs"
 code "logcat -c" 0 a logcat -c
+# an empty log is waited for, and whoever reads goes on when somebody else clears it: the device has its turns meanwhile
+(timeout 8 $ADB -s localhost:$P logcat -v raw -s live:V > $D/before 2>&1 &); (timeout 8 $ADB -s localhost:$P shell "log -t live old; logcat -c; logcat -v raw -s live:V" > $D/later 2>&1 &); sleep 1.5; a shell "log -t live lost; logcat -c"; a shell log -t live third; sleep 1.5
+is "logcat after logcat -c, and during it" "third third" bash -c "echo \$(tail -qn 1 $D/before $D/later)"
 like "dumpsys meminfo" "TOTAL: +[0-9]{4,}" a shell dumpsys meminfo com.tananaev.calculator
 like "dumpsys package" "versionName=" a shell dumpsys package com.tananaev.calculator
 is "wm size" "Physical size: 720x1280" a shell wm size

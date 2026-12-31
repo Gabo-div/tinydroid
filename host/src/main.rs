@@ -170,6 +170,12 @@ fn last(open: &str, m: &mut Machine, adb: &mut Option<adb::Adb>) -> String {
     if let Some(a) = adb { a.answer(m); }
     m.vm.ext.fw.next.take().unwrap_or_default()
 }
+/// What this process was started with, without what was for it alone
+fn same() -> Vec<String> {
+    let (mut v, mut a) = (vec![], std::env::args().skip(1));
+    while let Some(x) = a.next() { if ["--open", "--script", "--age", "--fds", "--adb-fds", "--from", "--died", "--rose"].contains(&x.as_str()) { a.next(); } else if x == "--link" { break; } else { v.push(x); } }
+    v
+}
 /// Start over in the same process with another app. Nothing of the old one stays in memory.
 fn become_(open: &str, script: &str, age: f64, page: Option<&std::cell::RefCell<dyn serve::Front>>, m: &mut Machine, adb: &mut Option<adb::Adb>, talk: &mut Option<console::Talk>) -> ! {
     // (the device still draws here, so the page goes over after that)
@@ -178,15 +184,14 @@ fn become_(open: &str, script: &str, age: f64, page: Option<&std::cell::RefCell<
     if let Some(t) = talk { t.leave(); }
     let mut v: Vec<String> = ["--open", open, "--script", script, "--age"].iter().map(|x| x.to_string()).collect();
     v.push(age.to_string());
-    let mut a = std::env::args().skip(1);
-    while let Some(x) = a.next() { if ["--open", "--script", "--age", "--fds", "--adb-fds"].contains(&x.as_str()) { a.next(); } else if x == "--link" { break; } else { v.push(x); } }
+    v.extend(same());
     if let Some(k) = page.and_then(|w| w.borrow_mut().keep()) { v.push("--fds".into()); v.push(k); }
     if let Some(a) = adb { a.finish(m); v.push("--adb-fds".into()); v.push(a.keep(m)); }
     leave(m);
     os::again(&v)
 }
 /// Nobody looks any more: everything is written, and this process ends.
-fn done(m: &mut Machine) -> Result<(), String> { tinydroid_core::hands::halt(); leave(m); Ok(()) }
+fn done(m: &mut Machine) -> Result<(), String> { #[cfg(unix)] os::watch::end(); tinydroid_core::hands::halt(); leave(m); Ok(()) }
 /// What the next process shows as soon as it has a picture, and for how many ms
 const SAY: &str = "TINYDROID_SAY";
 /// The last thing before another process goes on, or none.
@@ -539,6 +544,9 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
     // adb: connections go through the change to another app
     let kept = o.afds.as_deref().and_then(|k| adb::Adb::resume(k, &mut m));
     let mut adb: Option<adb::Adb> = kept.or_else(|| { let p = o.adb?; match adb::Adb::new(p, &mut m) { Ok(a) => { if o.age == 0. { adb::Adb::hello(p); } Some(a) } Err(e) => { eprintln!("{e}"); None } } });
+    // (a script has somebody who waits for its end)
+    #[cfg(unix)]
+    if page.is_some() { os::watch::begin(&guest, &same(), t0.elapsed().as_secs_f64()); }
     m.open(&guest)?;
     let cmds: Vec<String> = o.script.split(';').map(|s| s.trim().to_string()).filter(|s| !s.is_empty()).flat_map(roam::parts).collect();
     let at = std::cell::Cell::new(0usize);
@@ -585,6 +593,8 @@ fn run(mut o: Opt, raw: Vec<String>) -> Result<(), String> {
         let mut next = std::time::Instant::now();
         let mut talk = if o.console { console::Talk::new(&mut m, 0) } else { None };
         loop {
+            #[cfg(unix)]
+            os::watch::turn();
             let d = m.step(8_000_000);
             link::turn(&mut m, &o.data);
             one::look(&mut m);
@@ -999,8 +1009,6 @@ fn window(o: Opt, mut m: Machine, guest: String, t0: std::time::Instant, sound: 
     }.to_string()));
     if let Some((code, at)) = o.died.as_ref().map(|c| (u32::from_str_radix(c, 16).unwrap_or(0), 0)).or(o.rose) { tally::broke(code, at); }
     let mut talk = if o.console { console::Talk::new(&mut m, o.from) } else { None };
-    // what this process was started with, without what was for it alone
-    let same = || { let (mut v, mut a) = (vec![], std::env::args().skip(1)); while let Some(x) = a.next() { if ["--open", "--age", "--from", "--adb-fds", "--died", "--rose"].contains(&x.as_str()) { a.next(); } else if x == "--link" { break; } else { v.push(x); } } v };
     {
         let old = ["--age".to_string(), t0.elapsed().as_secs_f64().max(1.).to_string()];
         let app = [&["--open".to_string(), guest.clone()], &old[..], &same()].concat();

@@ -22,7 +22,15 @@ pub fn me() -> i32 {
     std::thread_local! { static ME: std::cell::Cell<i32> = const { std::cell::Cell::new(0) }; }
     ME.with(|m| { if m.get() == 0 { m.set(unsafe { raw(libc::SYS_gettid, 0, 0, 0, 0) as i32 }); } m.get() })
 }
-pub fn die(s: &str) -> ! { unsafe { raw(libc::SYS_write, 2, s.as_ptr() as usize, s.len(), 0); libc::abort() } }
+pub fn tell(s: &[u8]) { unsafe { raw(libc::SYS_write, 2, s.as_ptr() as usize, s.len(), 0); } }
+pub fn die(s: &str) -> ! { tell(s.as_bytes()); unsafe { libc::abort() } }
+/// Who has called whom, on the error output. Without asking for memory.
+pub unsafe fn callers() {
+    extern "C" { fn backtrace(b: *mut *mut c_void, n: c_int) -> c_int; fn backtrace_symbols_fd(b: *const *mut c_void, n: c_int, f: c_int); }
+    let mut b = [std::ptr::null_mut(); 40];
+    let n = backtrace(b.as_mut_ptr(), 40);
+    backtrace_symbols_fd(b.as_ptr(), n, 2);
+}
 /// Address space that costs nothing until it is written.
 pub fn grab(n: usize) -> usize { let p = unsafe { libc::mmap(std::ptr::null_mut(), n, 3, libc::MAP_PRIVATE | libc::MAP_ANONYMOUS | libc::MAP_NORESERVE, -1, 0) }; if p == libc::MAP_FAILED { 0 } else { p as usize } }
 /// The same, but `commit` is called before a part of it is used.
@@ -173,7 +181,6 @@ pub fn catch() {
 unsafe fn fell(a: usize, ctx: *mut libc::c_void) {
     static ONCE: AtomicBool = AtomicBool::new(false);
     if ONCE.swap(true, Ordering::Relaxed) { return; }
-    extern "C" { fn backtrace(b: *mut *mut c_void, n: c_int) -> c_int; fn backtrace_symbols_fd(b: *const *mut c_void, n: c_int, f: c_int); }
     #[cfg(target_arch = "x86_64")]
     let ip = (*(ctx as *const libc::ucontext_t)).uc_mcontext.gregs[libc::REG_RIP as usize] as usize;
     #[cfg(not(target_arch = "x86_64"))]
@@ -185,10 +192,8 @@ unsafe fn fell(a: usize, ctx: *mut libc::c_void) {
     hex(", code at ", ip);
     hex(", thread ", me() as usize);
     l[n] = b'\n';
-    raw(libc::SYS_write, 2, l.as_ptr() as usize, n + 1, 0);
-    let mut b = [std::ptr::null_mut(); 40];
-    let n = backtrace(b.as_mut_ptr(), 40);
-    backtrace_symbols_fd(b.as_ptr(), n, 2);
+    tell(&l[..n + 1]);
+    callers();
 }
 extern "C" fn segv(_: i32, i: *mut libc::siginfo_t, _ctx: *mut libc::c_void) {
     unsafe {
@@ -202,6 +207,8 @@ extern "C" fn segv(_: i32, i: *mut libc::siginfo_t, _ctx: *mut libc::c_void) {
         // code of an app that touched what is not there
         #[cfg(target_arch = "x86_64")]
         if super::code::resume(_ctx, a) { return; }
+        // (whoever says where he stands may stumble over it: the next process comes all the same)
+        if super::watch::over() { loop { libc::pause(); } }
         // not ours: whoever was asked before gets the next try. Whoever has to find out why wants to know where it was
         fell(a, _ctx);
         #[allow(static_mut_refs)]

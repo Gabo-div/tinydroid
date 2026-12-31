@@ -73,7 +73,8 @@ The details are in [an architecture document](docs/architecture.md).
 - `adb` and scripts can tap, type and read the views in every app;
 - tools such as the device panel of T3 Code [show the screen and use the apps](docs/usage.md#developing-with-adb);
 - [Maestro](https://maestro.dev) runs its flows, also from one app to another;
-- the Wi-Fi of the device can be turned off and on.
+- the Wi-Fi of the device can be turned off and on;
+- on Linux a device that stands still [starts again by itself](docs/usage.md#when-something-goes-wrong).
 
 The packages under "Get it" are those of the original. For these changes [build](docs/building.md) this branch:
 

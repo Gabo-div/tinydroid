@@ -229,6 +229,8 @@ These limits are part of the source code as well. [CONTRIBUTING.md](../CONTRIBUT
 
 The log is `storage\tinydroid.log` on Windows; on Linux it is printed. It can contain names of apps and addresses of web pages, so read it before you pass it on.
 
+On Linux a device that stands still for half a minute starts again by itself, with the app that was open. An app that had not even run for half a minute gives way to the home screen. What apps have written is there, what they had only in memory is not. `adb` and the page connect again, but rules of `adb reverse` are gone. The log then has a line `no turn of the device for 30 seconds, at` and the place in the program below it: please add these lines to the report.
+
 On Windows, `Check.cmd` (or `--check`) tries all parts of Tinydroid on this computer in about two minutes, with a data folder that is deleted afterwards. It needs `tinydroid-v<version>-check.zip` from [Releases](https://github.com/zhinea/tinydroid/releases), unpacked into the folder of the program. The result is in `storage\check.txt` and contains no personal data.
 
 If an app stops by itself, try it once with `--no-jit` and once with `--no-pack`. If one of the two helps, please say so in the report.

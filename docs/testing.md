@@ -39,6 +39,7 @@ A folder with data has one device ([usage.md](usage.md#more-than-one-device)). I
 | `tests/link.sh target/quick/tinydroid image` | an app that signs in through the browser of the computer |
 | `tests/stats.sh target/quick/tinydroid image` | statistics: the home screen says once that they are sent, nothing is written down or goes out before that or when they are off, then once a day, and only what [privacy.md](privacy.md) says; what is told about crashes of all kinds, and that apps cannot read it; with the Windows program under Wine if it is there |
 | `tests/away.sh target/quick/tinydroid image` | apps that go away, come back, or crash |
+| `tests/stuck.sh target/quick/tinydroid image` | a device that stands still starts again by itself, and one that has only waited goes on |
 | `node tests/gamepad.js` | a standard gamepad in the browser, with simulated frames and no hardware (Node 18 or later) |
 | `tests/keys.sh target/quick/tinydroid image` | keys and gamepad buttons that stand for fingers and for other keys, also those of the pages in a browser, and of the Windows program under Wine if it is there |
 | `tests/window.sh target/quick/tinydroid image` | the window on Linux, on a display that nobody sees: mouse, keyboard, full screen, another app, closing it, and how much memory it takes (needs `xvfb openbox xdotool x11-utils x11-apps`) |
@@ -89,6 +90,7 @@ These variables make rare paths common. `all.sh` uses some of them for `suite2` 
 | `TINYDROID_ALONE=0` | a thread in a system service is protected from the others for so many microseconds, not for 3 ms. Together with short slices this shows what lacks a lock |
 | `TINYDROID_SLOW=8` | every file takes 8 ms to open for the first time |
 | `TINYDROID_STRICT_HEAP=1` | every block of native memory is checked when it is freed |
+| `TINYDROID_PATIENCE=2` | on Linux a device that stands still for 2 seconds starts again, not after 30; `0`: never, for a debugger |
 
 [architecture.md](architecture.md) explains what most of them are about.
 

@@ -100,6 +100,7 @@ pub fn places(vm: &Vm) -> Vec<IRect> {
     if u.bar != 0 || u.meter { v.push(IRect::new(0, 0, s.w, bar_h(vm))); }
     if u.foot.kind != 0 { v.push(foot_at(s, u.foot.kind)); }
     if let Some(e) = &u.edge { v.push(edge_at(s, e)); }
+    v.extend(super::soft::above_at(vm));
     if u.toast.is_some() { v.push(room(s)); }
     v
 }
@@ -182,6 +183,7 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
         p.move_to(cx + side * 3. * d, e.y - 6. * d); p.line_to(cx - side * 3. * d, e.y); p.line_to(cx + side * 3. * d, e.y + 6. * d);
         r.path(&p, &Paint { color: if e.back { 0xffff_ffff } else { 0x70ff_ffff }, flags: F_AA, style: 1, width: 2.5 * d, cap: 1, join: 1, ..Default::default() });
     }
+    if super::soft::above_at(vm).is_some_and(|a| !dmg.sect(&a).empty()) { super::soft::draw(vm, r); }
     // a game has the whole screen: how many pictures there are stands in a corner of it
     if vm.ext.fw.ui.bar == 0 && vm.ext.fw.ui.meter && dmg.t < h {
         let p = Paint { color: 0xffff_ffff, flags: F_AA, size: 12. * d, ..Default::default() };

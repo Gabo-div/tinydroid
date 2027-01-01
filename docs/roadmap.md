@@ -19,7 +19,7 @@ Nothing here has a date.
 | Alarms and jobs run only while their app is open, because one app is alive at a time | `java/tinydroid/Misc.java`, `Jobs.java` |
 | Services that a manifest puts into a second process are not started | `java/tinydroid/Am.java` |
 | Of the other apps that an app sees, a search finds only the main activities and those that open links, not what else takes an intent, and no providers | `others` in `java/tinydroid/Pm.java` |
-| Accents, other scripts and suggestions on the keyboard on the screen, and a phone's own keyboard staying away when somebody opens the page of a device there | `core/src/fw/soft.rs`, `host/src/serve.html` |
+| Other scripts and suggestions on the keyboard on the screen, and a phone's own keyboard staying away when somebody opens the page of a device there | `core/src/fw/soft.rs`, `host/src/serve.html` |
 | Debugger (JDWP) | `core/src/adb/`, `core/src/interp.rs` |
 | Camera, microphone, location, sensors | `java/tinydroid/Services.java`, `core/src/fw/bits.rs` |
 | A decoder for AV1 and one for VP9; now only apps that bring their own can play these | `core/src/h265/` shows how one is built in |

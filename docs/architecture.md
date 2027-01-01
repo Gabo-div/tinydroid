@@ -338,6 +338,7 @@ When several activities take an intent equally well, `Pm.resolveIntent` answers 
 - The bar is painted by the compositor, like the status bar (`fw/sysui.rs`), and so are its buttons and the arrow for Back. It has no window. Apps get its height and the edges where swipes begin as insets (`Wm.insets`). Some read resources of the framework instead, which Android changes with an overlay for each kind of bar: `bottom` in `res.rs` does the same. What lies behind the buttons is painted by the framework in the window of the app, and `newer` in `res.rs` keeps the library for splash screens from taking it away.
 - `Edge.java` decides what a finger at an edge means. A swipe is taken from the window that got its beginning once it is clear, and goes home or back when the finger lets go. Fingers of the machine (`Wm.input`) and those of tools (`Wm.pass`) have one `Edge` each.
 - Both follow settings that Android has already: `show_ime_with_hard_keyboard` (`Boot.board`) and `navigation_mode` (`Boot.way`), which has -1 here for no bar.
+- Letters that come up above a key can lie higher than the keyboard, so they are not in its surface. The compositor paints them (`soft::draw`).
 
 ### Notifications, printing, the start of an app
 

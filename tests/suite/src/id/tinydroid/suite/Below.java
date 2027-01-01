@@ -45,6 +45,8 @@ final class Below {
     static void tap(Instrumentation in, View v) { int[] p = new int[2]; v.getLocationOnScreen(p); tap(in, p[0] + v.getWidth() / 2f, p[1] + v.getHeight() / 2f); }
     /** A key in this row of four, so many tenths of the width from the left */
     static void key(Instrumentation in, Activity f, int row, float x) { Point p = screen(f); int bar = bar(last), h = high(last) - bar; tap(in, p.x * x / 10, p.y - bar - h + h * (row + 0.5f) / 4); }
+    /** The same key for as long as it takes for its others to come, then so many of these to the right */
+    static void hold(Instrumentation in, Activity f, int row, float x, int right) throws Exception { Point p = screen(f); int bar = bar(last), h = high(last) - bar; float y = p.y - bar - h + h * (row + 0.5f) / 4; long t = SystemClock.uptimeMillis(); finger(in, 0, p.x * x / 10, y, t); Thread.sleep(ViewConfiguration.getKeyRepeatTimeout() + 300); if (right != 0) finger(in, 2, p.x * (x + right) / 10, y, t); finger(in, 1, p.x * (x + right) / 10, y, t); }
     static void written(EditText e, String s) throws Exception { try { until(() -> e.getText().toString().equals(s), "text"); } catch (AssertionError x) { eq(e.getText().toString(), s); } }
 
     static void all(Suite s) {
@@ -112,6 +114,14 @@ final class Below {
             // the next field wants a number, and the one after it none
             key(in, f, 3, 9.5f); until(() -> number.hasFocus(), "the next field"); eq(up(d), true); Thread.sleep(200);
             key(in, f, 1, 3.75f); key(in, f, 3, 6.25f); key(in, f, 2, 1.25f); written(number, "5.7"); key(in, f, 0, 8.75f); written(number, "5."); key(in, f, 3, 8.75f); until(() -> !up(d), "that was all");
+            over(s, f);
+        });
+        s.test("letters with accents", () -> {
+            Activity f = form(s, WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE); View d = f.getWindow().getDecorView(); tap(in, name); until(() -> up(d), "the keyboard"); Thread.sleep(400);
+            // a key that is held has others of its kind above it, and the first of them is right there; each word begins with a capital
+            hold(in, f, 1, 1, 0); written(name, "\u00c1"); hold(in, f, 2, 7, 0); written(name, "\u00c1\u00f1"); hold(in, f, 1, 1, 1); written(name, "\u00c1\u00f1\u00e0");
+            // those of the row at the top lie above the keyboard
+            hold(in, f, 0, 8.5f, 0); hold(in, f, 0, 2.5f, 1); written(name, "\u00c1\u00f1\u00e0\u00f3\u00e8"); hold(in, f, 3, 8, 0); written(name, "\u00c1\u00f1\u00e0\u00f3\u00e8?");
             over(s, f);
         });
         s.test("the keyboard moves", () -> {

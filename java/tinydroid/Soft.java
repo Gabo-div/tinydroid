@@ -11,7 +11,7 @@ import java.util.ArrayList;
  * it: that one has its surface in hand (InsetsSourceControl), lets it slide in and out, and says when it is to be seen.
  */
 final class Soft {
-    private static native void set(SurfaceControl s, int type, int options, int foot, boolean dark, boolean anew);
+    private static native void set(SurfaceControl s, int type, int options, int foot, boolean dark, boolean anew, boolean spanish);
     /** The field wants a capital now, or not. */
     private static native void auto(boolean capital);
     /** What a finger does, on its way over the keys. Returns letters, and key codes below 0. */
@@ -59,7 +59,7 @@ final class Soft {
         if (sc == null) sc = new SurfaceControl.Builder(wm.ss).setName("keyboard").setBufferSize(r.width(), r.height()).build();
         if (at == null || moved) try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.setBufferSize(sc, r.width(), r.height()).setPosition(sc, r.left, r.top).apply(); }
         EditorInfo e = Misc.Ime.ei;
-        set(sc, e == null ? 0 : e.inputType, e == null ? 0 : e.imeOptions, foot, Boot.dark(), anew);
+        set(sc, e == null ? 0 : e.inputType, e == null ? 0 : e.imeOptions, foot, Boot.dark(), anew, Boot.locale().getLanguage().equals("es"));
         capitals();
         try {
             if (at == null || moved) { at = w; order(); at.client.insetsControlChanged(wm.insets(at), wm.controls(at)); if (seen) wm.changed(); }
@@ -74,7 +74,7 @@ final class Soft {
         if (wm.wins.contains(w)) try { w.client.insetsControlChanged(wm.insets(w), wm.controls(w)); } catch (RemoteException e) { }
     }
     static void order() { if (at != null) try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.setLayer(sc, z()).apply(); } }
-    private static void see(boolean yes) { if (seen == yes) return; seen = yes; Wm.get().changed(); Wm.get().bars(); if (Wm.web != null) h.post(Wm.web); }
+    private static void see(boolean yes) { if (seen == yes) return; seen = yes; if (!yes) touch(-2, 0, 0, 0); Wm.get().changed(); Wm.get().bars(); if (Wm.web != null) h.post(Wm.web); }
     /** The window with the field says what it shows. It can also do that by itself: with a WindowInsetsController, or when somebody pushes the keyboard away with a list. */
     static void heard(Wm.Win w, InsetsState s) {
         if (w != at) return;
@@ -87,8 +87,8 @@ final class Soft {
     static void finger(int action, int who, float x, float y) {
         int[] v = touch(seen ? action : MotionEvent.ACTION_CANCEL, who, x - frame.left, y - frame.top);
         write(v);
-        // the one that takes back goes on doing so as long as it is held
-        if (action == MotionEvent.ACTION_DOWN && v.length > 0 && v[v.length - 1] == -KeyEvent.KEYCODE_DEL) { h.removeCallbacks(again); h.postDelayed(again, ViewConfiguration.getKeyRepeatTimeout()); }
+        // the one that takes back goes on doing so as long as it is held, and others show what else they have
+        if (action == MotionEvent.ACTION_DOWN) { h.removeCallbacks(again); h.postDelayed(again, ViewConfiguration.getKeyRepeatTimeout()); }
     }
     private static void again() { int[] v = touch(-1, 0, 0, 0); write(v); if (v.length > 0) h.postDelayed(again, ViewConfiguration.getKeyRepeatDelay()); }
     private static void write(int[] v) {

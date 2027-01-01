@@ -7,6 +7,7 @@
 - [Developing with adb](#developing-with-adb)
 - [Options](#options)
 - [Frame rate](#frame-rate)
+- [Keyboard and bar on the screen](#keyboard-and-bar-on-the-screen)
 - [Rotation, full screen and keys](#rotation-full-screen-and-keys)
 - [Game mode and graphics](#game-mode-and-graphics)
 - [Web pages in apps](#web-pages-in-apps)
@@ -167,7 +168,7 @@ The status bar shows how much RAM is in use. Under "Status bar" in Settings one 
 
 ## Keyboard and bar on the screen
 
-A tap into a text field brings up a keyboard, and the app makes room for it as on a phone. So you can see whether a form moves up or whether something of it stays covered. The keys fit the field: letters, digits, a telephone number, a date, an address of e-mail or of a page. Hold the key that deletes, and it goes on. Tap shift twice, and the capitals stay. The keyboard of the computer types into the same field, and it is the one for accents and other scripts. The one on the screen has letters without accents, and it suggests no words.
+A tap into a text field brings up a keyboard, and the app makes room for it as on a phone. So you can see whether a form moves up or whether something of it stays covered. The keys fit the field: letters, digits, a telephone number, a date, an address of e-mail or of a page. Hold the key that deletes, and it goes on. Tap shift twice, and the capitals stay. Hold a letter or a sign, and others of its kind come up above it, such as é, ñ or ¿: slide to the one you want and let go. When the device speaks Spanish, ñ has a key of its own. The keyboard of the computer types into the same field, and it is the one for other scripts. The one on the screen has Latin letters only, and it suggests no words.
 
 Back closes the keyboard first, and only the next Back is for the app.
 

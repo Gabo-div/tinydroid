@@ -2,7 +2,7 @@
 app, be it under development or as people get it, what a shell may see, connections in both directions, and what Android Studio, Gradle, Flutter and React Native
 send. The app is tests/dev, built three times: under development, released, and tests for it that somebody else has signed. ADB=<client>, PORT, KEEP=1: the log stays.
 adb.py halves <port>: a message that comes in two halves, which the real adb does only once in a while"""
-import contextlib, hashlib, os, re, select, shutil, signal, socket, statistics, struct, subprocess, sys, tempfile, threading, time
+import contextlib, hashlib, os, re, select, shutil, signal, socket, statistics, struct, subprocess, sys, tempfile, threading, time, zipfile
 import xml.etree.ElementTree as XML
 
 def halves(port):
@@ -54,6 +54,7 @@ def halves(port):
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEV, REL, HOME = 'id.tinydroid.dev', 'id.tinydroid.rel', 'id.tinydroid.home'
+PAGES = {'Home': f'{HOME}/{HOME}.Home', 'Settings': 'android/tinydroid.Setup'}
 def build():
     """The app, the same as people get it, and tests for it that are signed by somebody else"""
     src, out = f'{HERE}/tests/dev', {}
@@ -227,10 +228,10 @@ def hands(d):
 def roomy(d):
     """A device that may take a lot of memory does not save any: what an app has stays there while nobody touches it, and it sees a phone that has enough"""
     def rests(): d.open(DEV); time.sleep(6); return int(re.search(r'([\d,]+)K: \S+ \(pid 4321\)', d.out('dumpsys meminfo'))[1].replace(',', '')) >> 10
-    sees = 'getprop ro.config.low_ram; getprop dalvik.vm.heapgrowthlimit; head -1 /proc/meminfo; pm has-feature android.hardware.ram.low'; saves, small = rests(), d.out(sees).split()
+    sees = 'getprop ro.config.low_ram; getprop dalvik.vm.heapgrowthlimit; head -1 /proc/meminfo'; saves, small = rests(), d.out(sees).split()
     with d.away():
         for mb in '1024', '0':
-            d.go('--budget', mb); has = rests(); d.ok(f'--budget {mb}: at rest it keeps what it has', has > 1.5 * saves, (has, saves)); d.eq(f'--budget {mb}: the phone that apps see', (d.out(sees).split(), small), (['false', '256m', 'MemTotal:', '4194304', 'kB', 'false'], ['true', '64m', 'MemTotal:', '524288', 'kB', 'true']))
+            d.go('--budget', mb); has = rests(); d.ok(f'--budget {mb}: at rest it keeps what it has', has > 1.5 * saves, (has, saves)); d.eq(f'--budget {mb}: the phone that apps see', (d.out(sees).split(), small), (['false', '256m', 'MemTotal:', '4194304', 'kB'], ['true', '64m', 'MemTotal:', '524288', 'kB']))
             d.p.terminate(); d.p.wait()
 def scripts(d):
     """The commands of --script"""
@@ -481,7 +482,7 @@ def home(d):
         s = d.out('uiautomator dump /sdcard/x.xml > /dev/null; cat /sdcard/x.xml'); g = [x for x in XML.fromstring(s).iter('node') if x.get('class') == 'android.widget.ScrollView']
         return [(x.get('text'), [int(v) for v in re.findall(r'\d+', x.get('bounds'))], *(x.get(k) for k in more)) for x in (g[0][0] if g else ())]
     def tap(b): d.sh(f'input tap {(b[0] + b[2]) // 2} {(b[1] + b[3]) // 2}')
-    page = lambda p: bool(d.until(lambda: f'{HOME}/{HOME}.{p}}}' in d.out('dumpsys window | grep mCurrentFocus'))); begin = lambda: (d.sh(f'am force-stop {DEV}; am start -a android.intent.action.MAIN -c android.intent.category.HOME'), d.front(HOME), page('Home'))
+    page = lambda p: bool(d.until(lambda: f'{PAGES[p]}}}' in d.out('dumpsys window | grep mCurrentFocus'))); begin = lambda: (d.sh(f'am force-stop {DEV}; am start -a android.intent.action.MAIN -c android.intent.category.HOME'), d.front(HOME), page('Home'))
     begin(); l = icons(('class', 'package', *KEYS)); d.eq('each app, and what opens a file', [x[0] for x in l], ['Dev', 'Dev', 'Dev', 'Files', 'Settings', 'Open APK'])
     d.eq('they are what other launchers have', {x[2:] for x in l[:-1]}, {('android.widget.TextView', HOME, *['true'] * 4)}); d.eq('one of them has no menu', [x[2:] for x in l[-1:]], [('android.widget.TextView', HOME, 'true', 'false', 'true', 'true')])
     d.eq('in rows of four', [(b[0] - l[0][1][0], b[1] - l[0][1][1], b[2] - b[0], b[3] - b[1]) for _, b, *_ in l], [(i % 4 * 168, i // 4 * 200, 168, 200) for i in range(len(l))])
@@ -504,7 +505,7 @@ def home(d):
 def preferences(d):
     """The settings of the home screen are there"""
     d.sh('am start -a android.intent.action.MAIN -c android.intent.category.HOME'); d.front(HOME); l, o, r, u = map(int, re.search(r'text="Settings"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.out('uiautomator dump /dev/tty')).groups()); d.sh(f'input tap {(l + r) // 2} {(o + u) // 2}')
-    d.until(lambda: f'{HOME}/{HOME}.Settings}}' in d.out('dumpsys window | grep mCurrentFocus'))
+    d.until(lambda: f'{PAGES["Settings"]}}}' in d.out('dumpsys window | grep mCurrentFocus'))
 def bar(d):
     """How much memory is used stands in the status bar, until somebody turns that off in the settings"""
     def places(): return {t: ((int(l) + int(r)) // 2, (int(o) + int(u)) // 2) for t, l, o, r, u in re.findall(r'text="([^"]+)"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.out('uiautomator dump /dev/tty'))}
@@ -547,7 +548,7 @@ def below(d):
     d.open(DEV); d.sh('input swipe 360 1276 360 700 200'); d.sh(button(3)); time.sleep(.5); d.ok('nobody swipes there', d.front(DEV)); d.sh(button(2)); d.ok('Home goes home', d.front(HOME))
     d.sh(f'settings put secure {BAR} 2')
     # tools send fingers of their own, and the settings lie in the same app as the home screen
-    d.a('install', '-r', helper()); swipe = lambda a, b: d.out(f'am instrument -w -e ask "swipe 360 {a} {b}" id.tinydroid.beside/.Helper'); shown = lambda p: f'{HOME}/{HOME}.{p}}}' in d.out('dumpsys window | grep mCurrentFocus')
+    d.a('install', '-r', helper()); swipe = lambda a, b: d.out(f'am instrument -w -e ask "swipe 360 {a} {b}" id.tinydroid.beside/.Helper'); shown = lambda p: f'{PAGES[p]}}}' in d.out('dumpsys window | grep mCurrentFocus')
     preferences(d); swipe(1200, 700); time.sleep(1); d.ok('a tool swipes over the page', shown('Settings')); swipe(1276, 700); d.ok('and up from the bar', d.until(lambda: shown('Home'), 5), d.out('dumpsys window | grep mCurrentFocus'))
     # the settings have a line for each
     for name, key, was, no in (('Keyboard on the screen', BOARD, '1', '0'), ('Buttons', BAR, '2', '0'), ('No bar', BAR, '2', '-1'), ('Swipes', BAR, '0', '2')):
@@ -691,7 +692,7 @@ def wifi(d):
         turns('off before a page', 'svc wifi disable', ['0', '0', '0'], page + 'nothing false'); asks('web', goes); d.hears('a page that begins without a network', '^web error net::ERR_INTERNET_DISCONNECTED$'); turns('on after a page', 'svc wifi enable', ['1', '0', '0'])
     # the switch in the settings of the device
     def row(): m = re.search(r'content-desc="Wi-Fi"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.out('uiautomator dump /dev/tty')); return m and [int(x) for x in m.groups()]
-    d.out(f'am start -n {HOME}/.Settings'); d.front(HOME)
+    preferences(d)
     if d.ok('the device has a switch, too', d.until(lambda: row() or d.out('input swipe 360 1000 360 500 200; sleep 1') and None, 60)):
         for n in '01': l, t, r, b = row(); d.out(f'input tap {(l + r) // 2} {(t + b) // 2}'); d.ok(f'pressed: {n}', d.until(lambda: says()[0] == n, 5), says())
     d.out('svc wifi enable'); d.a('reverse', '--remove-all'); web.shutdown(); q.close()
@@ -734,6 +735,7 @@ def tools(d):
     A = f'{DEV}/id.tinydroid.dev.Main'
     # Android Studio and Gradle (ddmlib): what device is it?
     p = dict(re.findall(r'^\[(.*?)\]: \[(.*)\]$', d.out('getprop'), re.M)); d.eq('getprop', [p.get(k) for k in ('ro.build.version.sdk', 'ro.product.cpu.abi', 'ro.product.cpu.abilist', 'ro.build.version.codename', 'dev.bootcomplete', 'sys.boot_completed', 'ro.debuggable', 'ro.sf.lcd_density')], ['30', 'arm64-v8a', 'arm64-v8a', 'REL', '1', '1', '0', '320'])
+    d.eq('big games are not kept away by little memory', d.out('pm has-feature android.hardware.ram.low').strip(), 'false')
     d.eq('there is no SIM card, and no telephone', (p.get('gsm.sim.state') == 'READY', d.out('pm has-feature android.hardware.telephony').strip()), (False, 'false'))
     d.like('features', '^abb_exec$', d.a('features')[1]); d.says('users', 0, r'\A0\Z', 'shell', 'am get-current-user'); d.like('cmd -l', '^  package$', d.out('cmd -l'))
     # Run: a session, each step by a command of its own
@@ -746,6 +748,10 @@ def tools(d):
     session(lambda *a, **k: (0, d.service(b'abb_exec:' + b'\0'.join(x.encode() for x in ('package', *a)), k.get('input', b''))))
     d.a('push', APK['dev'], '/data/local/tmp/dev.apk'); d.says('pm install of a file', 0, r'\ASuccess\Z', 'shell', 'pm install -r -t "/data/local/tmp/dev.apk"'); d.out('rm "/data/local/tmp/dev.apk"')
     d.says('an app that somebody else has signed', 1, r'Failure \[INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package id.tinydroid.dev signatures do not match', 'install', '-r', other_dev())
+    # an update whose signature does not cover the file, and one signed only the old way, may not replace the app
+    for name, apk in (('tampered', tampered_dev()), ('only signed the old way', old_dev()), ('with a signing block entry twice', twice_dev()), ('with another public key than in its certificate', key_dev())):
+        d.says(f'an update that is {name}', 1, r'Failure \[INSTALL_FAILED_UPDATE_INCOMPATIBLE: Package id.tinydroid.dev signatures do not match.*Uninstall the old one first', 'install', '-r', apk)
+    d.says('the app that was there is still there', 0, '^Success$', 'install', '-r', APK['dev'])
     d.like('list of packages', f'^package:{DEV}$', d.out(f'pm list packages --user 0 {DEV}')); d.like('path', f'^package:/data/app/.*apk$', d.out(f'pm path --user 0 {DEV}')); d.says('no path', 1, r'\A\Z', 'shell', 'pm path no.such')
     d.out(f'am force-stop {DEV}'); d.front(HOME); d.like('am start', '^Starting: Intent { act=android.intent.action.MAIN cat=\\[android.intent.category.LAUNCHER\\] flg=0x10000000 cmp=id.tinydroid.dev/.Main }$', d.out(f'am start -n "{A}" -a android.intent.action.MAIN -c android.intent.category.LAUNCHER')); d.front(DEV)
     d.eq('pidof', (d.sh(f'pidof {DEV}'), d.sh(f'pidof -s {DEV}'), d.sh('pidof no.such')), ((0, '4321'), (0, '4321'), (1, ''))); d.says('an activity that is not there', 1, '^Error: Activity class {id.tinydroid.dev/id.tinydroid.dev.None} does not exist.$', 'shell', f'am start -n {DEV}/.None')
@@ -1068,6 +1074,40 @@ def other_dev():
     """The app under its own name, signed with another key"""
     o = f'{HERE}/target/dev2.apk'; b = os.environ.get('TOOLS') or os.path.expanduser('~/tinydroid-tools')
     subprocess.run(['java', '-jar', f'{b}/android-15/lib/apksigner.jar', 'sign', '--ks', f'{HERE}/target/other.keystore', '--ks-pass', 'pass:android', '--out', o, APK['dev']], capture_output=True, check=True); return o
+def tampered_dev():
+    """The app with one byte changed after it was signed"""
+    o = f'{HERE}/target/dev-tampered.apk'; b = bytearray(open(APK['dev'], 'rb').read()); i = zipfile.ZipFile(APK['dev']).getinfo('classes.dex'); n, e = struct.unpack_from('<HH', b, i.header_offset + 26); b[i.header_offset + 30 + n + e + 100] ^= 1; open(o, 'wb').write(b); return o
+def block(b):
+    eocd = b.rfind(b'PK\x05\x06'); cd = struct.unpack_from('<I', b, eocd + 16)[0]; size = struct.unpack_from('<Q', b, cd - 24)[0]; at = cd - size - 8
+    o, found = at + 8, None
+    while o + 12 <= cd - 24:
+        n, id = struct.unpack_from('<QI', b, o)
+        if id == 0xf05368c0: return eocd, cd, at, o, 8 + n
+        if id == 0x7109871a: found = eocd, cd, at, o, 8 + n
+        o += 8 + n
+    if found: return found
+    raise ValueError('no signing block entry')
+def twice_dev():
+    """The app with its signing block entry in the block twice; what is signed does not cover the block"""
+    o = f'{HERE}/target/dev-twice.apk'; b = bytearray(open(APK['dev'], 'rb').read()); eocd, cd, at, entry, n = block(b)
+    b[cd - 24:cd - 24] = b[entry:entry + n]
+    for q in (at, cd + n - 24): struct.pack_into('<Q', b, q, struct.unpack_from('<Q', b, q)[0] + n)
+    struct.pack_into('<I', b, eocd + n + 16, cd + n); open(o, 'wb').write(b); return o
+def key_dev():
+    """The app with one byte of the signer's public key changed; the signature still checks against the certificate"""
+    o = f'{HERE}/target/dev-key.apk'; b = bytearray(open(APK['dev'], 'rb').read()); _, _, _, entry, _ = block(b)
+    def part(q):
+        n = struct.unpack_from('<I', b, q)[0]; return q + 4, n
+    q, _ = part(entry + 12); q, _ = part(q)  # the sequence, then the first signer
+    q, n = part(q); q += n  # its signed data
+    if struct.unpack_from('<I', b, entry + 8)[0] == 0xf05368c0: q += 8  # the oldest and newest Android of a v3 signer
+    q, n = part(q); q += n  # its signatures
+    q, n = part(q); b[q + n - 1] ^= 1  # its public key
+    open(o, 'wb').write(b); return o
+def old_dev():
+    """The app signed only with the scheme of Android before 7, by the same key"""
+    o = f'{HERE}/target/dev-v1.apk'; b = os.environ.get('TOOLS') or os.path.expanduser('~/tinydroid-tools')
+    subprocess.run(['java', '-jar', f'{b}/android-15/lib/apksigner.jar', 'sign', '--ks', f'{b}/debug.keystore', '--ks-pass', 'pass:android', '--v1-signing-enabled', 'true', '--v2-signing-enabled', 'false', '--v3-signing-enabled', 'false', '--out', o, APK['dev']], capture_output=True, check=True); return o
 if __name__ == '__main__':
     if sys.argv[1] == 'halves': halves(int(sys.argv[2])); sys.exit()
     APK = build(); d = Device(os.path.abspath(sys.argv[1]), os.path.abspath(sys.argv[2]), int(os.environ.get('PORT', 6300)), os.environ.get('ADB') or shutil.which('adb') or os.path.expanduser('~/tinydroid-tools/platform-tools/adb'))

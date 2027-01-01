@@ -127,6 +127,7 @@ class Platform {
             String f = s.getPackageCodePath(); eq(f, "/data/app/id.tinydroid.suite-1/base.apk"); eq(s.getApplicationInfo().nativeLibraryDir, "/data/app/id.tinydroid.suite-1/lib/arm64"); File d = new File(f).getParentFile();
             eq(new HashSet<>(Arrays.asList(d.list())).containsAll(Arrays.asList("base.apk", "lib")), true); eq(d.isDirectory(), true);
             try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(f)) { eq(z.getEntry("AndroidManifest.xml") != null, true); eq(new File(f).length() > 1000, true); } eq(new File(f).getCanonicalPath(), f);
+            boolean mapped = false; for (String l : read("/proc/self/maps").split("\n")) if (l.endsWith(" " + f) && l.contains(" r--p ")) mapped = true; eq(mapped, true);
         });
         s.test("jobs", () -> {
             JobScheduler j = s.getSystemService(JobScheduler.class); j.cancelAll(); eq(j.getAllPendingJobs().size(), 0);

@@ -348,6 +348,8 @@ pub trait Host {
     fn listening(&self) -> bool { false }
     /// 48 kHz stereo, just played.
     fn audio(&mut self, _pcm: &[i16]) {}
+    /// A decoder of the system for xHE-AAC: `config` is what an MP4 file says about the sound (AudioSpecificConfig)
+    fn usac(&mut self, _config: &[u8], _rate: u32, _ch: u32) -> Result<Box<dyn crate::fw::media::Foreign>, String> { Err("this system has no decoder for it".into()) }
     /// The browser of this computer shows web pages (fw/web.rs, tinydroid.WebEngine): a line that says what is wanted. False: there is none.
     fn web(&mut self, _cmd: &str) -> bool { false }
     /// The next thing it has said: the number of a page, and a message of the DevTools protocol.

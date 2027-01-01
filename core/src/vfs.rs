@@ -1014,7 +1014,7 @@ impl Files {
         // what was read is not needed again: twenty megabytes of libraries in an archive would be in memory once more
         if !l.deflated {
             let mut o = 0;
-            for d in l.data.chunks(PIECE) { match self.fs.write(h, o, d) { Ok(n) if n == d.len() => {} _ => break } self.fs.forget(d); o += d.len() as u64; }
+            for d in l.data.chunks(PIECE) { crate::mem::all(d); match self.fs.write(h, o, d) { Ok(n) if n == d.len() => {} _ => break } self.fs.forget(d); o += d.len() as u64; }
             self.fs.close(h);
             return;
         }
@@ -1440,6 +1440,22 @@ mod tests {
         l.sort();
         assert_eq!(l, ["odd.so", "x.so"]);
         assert!(f.list("/nothing").is_err());
+    }
+    /// In a browser a piece of an archive is only there once somebody says that he reads it. What is written out of it is whole all the same (cargo test --features lazy)
+    #[cfg(feature = "lazy")]
+    #[test]
+    fn libraries_in_archives_of_a_browser() {
+        let mut m = super::MemFs::new();
+        m.mkdirs("/l");
+        let mut f = super::Files::new(Box::new(super::Named::new(Box::new(m))));
+        // more than what is written at once
+        let n = PIECE + 9000;
+        let data: &'static [u8] = Box::leak(vec![0u8; n].into_boxed_slice());
+        crate::mem::add(data.as_ptr() as usize, n, 0, |_, o, p, n| for i in 0..n { unsafe { *p.add(i) = ((o as usize + i) % 251) as u8; } });
+        f.lazy.insert("/l/x.so".into(), Lazy { data, deflated: false, size: n as u64, from: ("/a.apk".into(), 4096) });
+        let h = f.open("/l/x.so", 0, 0).unwrap();
+        f.close(h).unwrap();
+        assert!(f.slurp("/l/x.so").unwrap().iter().enumerate().all(|(i, b)| *b == (i % 251) as u8));
     }
     use super::*;
     /// How many files are open below

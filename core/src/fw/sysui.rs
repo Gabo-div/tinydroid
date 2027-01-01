@@ -19,14 +19,14 @@ struct Edge { right: bool, y: f32, far: f32, back: bool }
 fn number<T: std::str::FromStr + Default>(s: &str, i: usize) -> T { s.split(' ').nth(i).and_then(|x| x.parse().ok()).unwrap_or_default() }
 /// The handle, and what it needs to be seen on anything
 fn handle(w: i32, h: i32, dpi: i32) -> Rect { let d = dpi as f32 / 160.; Rect::new(w as f32 / 2. - 36. * d, h as f32 - 8. * d, w as f32 / 2. + 36. * d, h as f32 - 6. * d) }
-/// Where the row of buttons begins and how wide each is: a third of a phone, and side by side in the middle of a wide screen
+/// Where the row of buttons begins and how wide each is: a third of a phone, and side by side in the middle of a wide screen. Home is in the middle, so the last third is empty.
 fn row(w: i32, dpi: i32) -> (f32, f32) { let one = (w as f32 / 3.).min(120. * dpi as f32 / 160.); (w as f32 / 2. - 1.5 * one, one) }
-/// What a finger is on in a bar with buttons: 1 Back, 2 Home, 3 the square, 0 nothing. `back`: one begins to read on the right.
+/// What a finger is on in a bar with buttons: 1 Back, 2 Home, 0 nothing. `back`: one begins to read on the right.
 fn button(w: i32, h: i32, dpi: i32, back: bool, x: f32, y: f32) -> u8 {
     let (l, one) = row(w, dpi);
     if y < h as f32 - 48. * dpi as f32 / 160. || x < l || x >= l + 3. * one { return 0; }
     let i = (((x - l) / one) as u8).min(2);
-    if back { 3 - i } else { i + 1 }
+    (if back { 3 - i } else { i + 1 }) % 3
 }
 pub fn button_at(vm: &Vm, x: f32, y: f32) -> u8 { let s = &vm.ext.fw.screen; button(s.w, s.h, s.dpi, vm.ext.fw.ui.back, x, y) }
 fn foot_at(s: &super::view::Screen, kind: u8) -> IRect { match kind { 0 => IRect::new(0, 0, 0, 0), 1 => IRect::of(&handle(s.w, s.h, s.dpi).grow(2.)), _ => IRect::new(0, s.h - 48 * s.dpi / 160 - 1, s.w, s.h) } }
@@ -151,7 +151,7 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
         } else {
             let ((l, one), cy) = (row(s.w, s.dpi), s.h as f32 - 24. * d);
             let c = if foot.dark { 0xb300_0000 } else { 0xf0ff_ffff };
-            for i in 1..=3u8 {
+            for i in 1..=2u8 {
                 let cx = l + one * if back { 3.5 - i as f32 } else { i as f32 - 0.5 };
                 if foot.held == i { let mut o = Path::default(); o.rrect(&Rect::new(cx - 30. * d, cy - 18. * d, cx + 30. * d, cy + 18. * d), &[(18. * d, 18. * d); 4], true); r.path(&o, &Paint { color: c & 0xff_ffff | 0x3000_0000, flags: F_AA, ..Default::default() }); }
                 let mut o = Path::default();
@@ -161,8 +161,7 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
                         let (x, y) = if foot.down { (y, -x) } else if back { (-x, y) } else { (x, y) };
                         if n == 0 { o.move_to(cx + x * d, cy + y * d); } else { o.line_to(cx + x * d, cy + y * d); }
                     },
-                    2 => o.oval(&Rect::new(cx - 7. * d, cy - 7. * d, cx + 7. * d, cy + 7. * d), true),
-                    _ => o.rrect(&Rect::new(cx - 6.5 * d, cy - 6.5 * d, cx + 6.5 * d, cy + 6.5 * d), &[(1.5 * d, 1.5 * d); 4], true),
+                    _ => o.oval(&Rect::new(cx - 7. * d, cy - 7. * d, cx + 7. * d, cy + 7. * d), true),
                 }
                 if i == 1 { o.close(); }
                 let line = Paint { color: c, flags: F_AA, style: 1, width: 2. * d, cap: 1, join: 1, ..Default::default() };
@@ -235,9 +234,11 @@ mod tests {
                 for x in 0..w { let b = button(w, h, dpi, back, x as f32 + 0.5, y); match row.last_mut() { Some(l) if l.0 == b => l.1 += 1, _ => row.push((b, 1)) } }
                 row.retain(|b| b.0 != 0);
                 // Back is where one begins to read
-                assert_eq!(row.iter().map(|b| b.0).collect::<Vec<_>>(), if back { [3, 2, 1] } else { [1, 2, 3] }, "{w}x{h}");
+                assert_eq!(row.iter().map(|b| b.0).collect::<Vec<_>>(), if back { [2, 1] } else { [1, 2] }, "{w}x{h}");
                 assert!(row.iter().all(|b| b.1 as f32 >= 80. * dp && b.1 as f32 <= 121. * dp), "{w}x{h}: {row:?}");
-                assert_eq!((button(w, h, dpi, back, w as f32 / 2., y), button(w, h, dpi, back, w as f32 / 2., h as f32 - 49. * dp)), (2, 0));
+                // Home is in the middle, as on a phone, and there is nothing on the other side of it
+                let other = w as f32 / 2. + if back { -81. } else { 81. } * dp;
+                assert_eq!((button(w, h, dpi, back, w as f32 / 2., y), button(w, h, dpi, back, other, y), button(w, h, dpi, back, w as f32 / 2., h as f32 - 49. * dp)), (2, 0, 0));
             }
         }
     }

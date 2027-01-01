@@ -44,7 +44,7 @@ public final class Sys {
     static native void pulse(int rate, boolean meter, boolean ram, boolean game);
     /** What is on the screen, a number for every point; null while a picture is being made. */
     static native int[] screen();
-    /** The button in the bar at the bottom that lies at this place: 1 Back, 2 Home, 3 the square, 0 none */
+    /** The button in the bar at the bottom that lies at this place: 1 Back, 2 Home, 0 none */
     static native int button(float x, float y);
     /** Ask the host for something: "home", "launch <package>", "title <text>", "ime 1". */
     public static native void host(String cmd);

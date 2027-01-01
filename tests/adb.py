@@ -541,16 +541,16 @@ def below(d):
     # a finger that comes back has thought better of it, and one on the page has nothing to do with it
     d.sh('input motionevent DOWN 360 1276; input motionevent MOVE 360 900; input motionevent MOVE 360 1270; input motionevent UP 360 1270; input swipe 360 1200 360 700 200'); time.sleep(1); d.ok('it stays', d.front(DEV)); d.sh('input swipe 360 1276 360 700 200'); d.ok('one swipes up to go home', d.front(HOME), d.out('dumpsys window'))
     d.open(DEV); d.sh('input swipe 700 500 300 520 200'); d.ok('one swipes in from a side to go back', d.front(HOME), d.out('dumpsys window'))
-    # Back, Home and the square, as phones without such swipes have them: lines of light, and the bar belongs to them alone
+    # Back and Home, where phones without such swipes have them: lines of light, and the bar belongs to them alone
     button = lambda n: f'input tap {n * 240 - 120} 1232'; ring = lambda: (light(at(344, 1232)), light(at(360, 1232)), light(at(*HANDLE)))
-    d.sh(f'settings put secure {BAR} 0'); d.open(DEV); d.ok('three buttons', d.until(lambda: ring() == (True, False, False), 5), ring()); d.sh(field); d.until(lambda: at(360, 678) == (232, 234, 237), 5); d.sh(button(1)); d.ok('Back sends the keyboard away', d.until(lambda: at(360, 678) != (232, 234, 237), 5) and d.front(DEV)); d.sh(button(1)); d.ok('and then goes back', d.front(HOME))
-    for n, name in ((2, 'Home'), (3, 'the square')): d.open(DEV); d.sh('input swipe 360 1276 360 700 200'); time.sleep(.5); d.ok('nobody swipes there', d.front(DEV)); d.sh(button(n)); d.ok(f'{name} goes home', d.front(HOME))
+    d.sh(f'settings put secure {BAR} 0'); d.open(DEV); d.ok('buttons', d.until(lambda: ring() == (True, False, False), 5), ring()); d.ok('and nothing where the list of apps would be', not any(light(at(x, 1232)) for x in range(570, 631, 2))); d.sh(field); d.until(lambda: at(360, 678) == (232, 234, 237), 5); d.sh(button(1)); d.ok('Back sends the keyboard away', d.until(lambda: at(360, 678) != (232, 234, 237), 5) and d.front(DEV)); d.sh(button(1)); d.ok('and then goes back', d.front(HOME))
+    d.open(DEV); d.sh('input swipe 360 1276 360 700 200'); d.sh(button(3)); time.sleep(.5); d.ok('nobody swipes there', d.front(DEV)); d.sh(button(2)); d.ok('Home goes home', d.front(HOME))
     d.sh(f'settings put secure {BAR} 2')
     # tools send fingers of their own, and the settings lie in the same app as the home screen
     d.a('install', '-r', helper()); swipe = lambda a, b: d.out(f'am instrument -w -e ask "swipe 360 {a} {b}" id.tinydroid.beside/.Helper'); shown = lambda p: f'{HOME}/{HOME}.{p}}}' in d.out('dumpsys window | grep mCurrentFocus')
     preferences(d); swipe(1200, 700); time.sleep(1); d.ok('a tool swipes over the page', shown('Settings')); swipe(1276, 700); d.ok('and up from the bar', d.until(lambda: shown('Home'), 5), d.out('dumpsys window | grep mCurrentFocus'))
     # the settings have a line for each
-    for name, key, was, no in (('Keyboard on the screen', BOARD, '1', '0'), ('Three buttons', BAR, '2', '0'), ('No bar', BAR, '2', '-1'), ('Swipes', BAR, '0', '2')):
+    for name, key, was, no in (('Keyboard on the screen', BOARD, '1', '0'), ('Buttons', BAR, '2', '0'), ('No bar', BAR, '2', '-1'), ('Swipes', BAR, '0', '2')):
         d.sh(f'settings put secure {key} {was}'); preferences(d); place = lambda: re.search(rf'text="{name}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.out('uiautomator dump /dev/tty'))
         for _ in range(8):
             if place(): break

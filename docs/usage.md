@@ -176,14 +176,16 @@ The bar at the bottom is one of three, and Settings has the choice under "Bar at
 | Choice | `navigation_mode` | What it does |
 |---|---|---|
 | Swipes | 2 | A thin bar, 16 dp high. Swipe up from it to go to the home screen, and in from the left or right edge to go back. An arrow shows how far you are; swipe back out to stay. |
-| Three buttons | 0 | A bar 48 dp high with Back, Home and the square. The square goes to the home screen, too, because there is no list of open apps. The bar stays at the bottom when the device lies on its side. |
+| Buttons | 0 | A bar 48 dp high with Back and Home. There is no button for open apps, because only one app runs at a time. The bar stays at the bottom when the device lies on its side. |
 | No bar | -1 | Apps have the whole height. |
 
 Apps are told which one is there, as on Android 11. They get its height as insets (`WindowInsets`, `react-native-safe-area-context`, `SafeAreaView`), and hear of it at once when you choose another one. An app that keeps a part of an edge for itself (`setSystemGestureExclusionRects`) gets the swipes there. In game mode neither of the two bars is shown, and there are no swipes for Back and Home.
 
+If the page of an app goes on behind the buttons, something translucent lies between them: light or dark, as the app says its page is. The library for splash screens (`androidx.core.splashscreen`) turns this off on Android 10 and 11, but not on newer ones. Tinydroid shows what people see on the newer ones. An app whose own theme has `android:enforceNavigationBarContrast` set to `false` has nothing there.
+
 With `adb`:
 
-    adb shell settings put secure navigation_mode 0                 # three buttons; 2: swipes, -1: no bar
+    adb shell settings put secure navigation_mode 0                 # buttons; 2: swipes, -1: no bar
     adb shell settings put secure show_ime_with_hard_keyboard 0     # no keyboard on the screen; 1: with it
 
 The second one is the line "Keyboard on the screen" under "Device" in Settings.

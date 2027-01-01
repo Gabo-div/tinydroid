@@ -107,7 +107,7 @@ public class Instrument extends Instrumentation {
         Behind[] f = { null }; String way = "settings put secure navigation_mode ";
         test("what an app knows of the bar", () -> {
             Behind a = f[0] = (Behind) startActivitySync(new Intent(getTargetContext(), Behind.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitForIdleSync(); Point p = new Point(), q = new Point(); a.getWindowManager().getDefaultDisplay().getRealSize(p);
-            // while it runs somebody chooses three buttons, none, and what one swipes up from
+            // while it runs somebody chooses buttons, none, and what one swipes up from
             for (int k : new int[] { 0, -1, 2 }) {
                 int bar = a.dp(k == 0 ? 48 : k == 2 ? 16 : 0); shell(way + k); Fingers.until(() -> a.told.getInsets(WindowInsets.Type.navigationBars()).bottom == bar && a.v.getHeight() == p.y, "a bar of " + bar); waitForIdleSync(); WindowInsets i = a.v.getRootWindowInsets();
                 // this is the safe area of React Native

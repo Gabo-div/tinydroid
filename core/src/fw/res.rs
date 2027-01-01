@@ -318,6 +318,8 @@ fn bottom(way: i32, v: Value, is: impl Fn(&str) -> bool) -> Value {
     };
     Value { ty: v.ty, data }
 }
+/// May something lie behind the bar at the bottom, so that one sees the buttons on any page? (android.R.attr.enforceNavigationBarContrast)
+const CONTRAST: u32 = 0x0101_0605;
 /// Bags with more entries than this are not kept, except for the last one.
 const LARGE: usize = 96;
 
@@ -417,6 +419,18 @@ impl Assets {
         cookie
     }
     pub fn bag(&mut self, id: u32) -> Option<Rc<Bag>> { self.bag2(id, &mut vec![]) }
+    /// What a style says of an attribute of the framework on the newest Android that it knows
+    fn newer(&mut self, id: u32, key: u32) -> Option<Value> {
+        let was = std::mem::replace(&mut self.cfg.sdk, u16::MAX);
+        // (with a density nothing is kept)
+        let f = self.find(id, self.cfg.density.max(1));
+        self.cfg.sdk = was;
+        let f = f?;
+        let d = self.apks[f.cookie as usize].d;
+        let mut o = f.entry + rd16(d, f.entry) as usize;
+        for _ in 0..rd32(d, f.entry + 12) { if rd32(d, o) == key { return Some(self.val(f.cookie, f.pkg, rd8(d, o + 7), rd32(d, o + 8))); } o += 4 + rd16(d, o + 4) as usize; }
+        None
+    }
     fn bag2(&mut self, id: u32, seen: &mut Vec<u32>) -> Option<Rc<Bag>> {
         if let Some(b) = self.bags.get(&id) { return Some(b.clone()); }
         if let Some((i, b)) = &self.large { if *i == id { return Some(b.clone()); } }
@@ -435,6 +449,9 @@ impl Assets {
             mine.push(BagItem { key, val: self.val(f.cookie, f.pkg, rd8(d, o + 7), rd32(d, o + 8)), style: id, cookie: f.cookie });
             o += 4 + rd16(d, o + 4) as usize;
         }
+        // androidx.core.splashscreen, which nearly every app begins with, takes that away on Android 10 and 11 only, and it never comes back. People know these apps from newer phones, so what
+        // the same style says there counts.
+        if let Some(b) = mine.iter_mut().find(|b| b.key == CONTRAST && b.val == Value { ty: 18, data: 0 }) { if let Some(v) = self.newer(id, CONTRAST) { b.val = v; } }
         mine.sort_by_key(|b| b.key);
         let mut flags = f.flags;
         let items = if parent & 0xff0000 != 0 {

@@ -62,6 +62,14 @@ final class Below {
             ui(s, () -> d.setSystemUiVisibility(View.SYSTEM_UI_FLAG_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY)); until(() -> end(last) == p.y, "no bar, as it used to be asked for"); ui(s, () -> d.setSystemUiVisibility(0)); until(() -> end(last) == p.y - b, "the bar once more");
             over(s, f);
         });
+        s.test("what lies behind the bar", () -> {
+            // the library for first screens takes it away on Android 10 and 11 only, and the theme that comes after it says nothing of that: React Native looks here
+            int[] what = { android.R.attr.enforceNavigationBarContrast }; android.content.res.Resources.Theme t = s.getResources().newTheme(), o = s.getResources().newTheme();
+            t.applyStyle(R.style.First, true); t.applyStyle(R.style.Empty, true); eq(t.obtainStyledAttributes(what).getBoolean(0, true), true);
+            // who says so for every Android means it
+            o.applyStyle(R.style.Bare, true); eq(o.obtainStyledAttributes(what).getBoolean(0, true), false);
+            ui(s, () -> { for (int i : new int[] { R.style.First, R.style.Bare }) { Window w = new android.app.Dialog(s, i).getWindow(); w.getDecorView(); eq(w.isNavigationBarContrastEnforced(), i == R.style.First); } });
+        });
         s.test("the keyboard comes and goes", () -> {
             Activity f = form(s, WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE); View d = f.getWindow().getDecorView(); Point p = screen(f); InputMethodManager m = f.getSystemService(InputMethodManager.class);
             eq(up(d), false); tap(in, last); until(() -> up(d), "the keyboard"); int h = high(d); eq(h > p.y / 5 && h <= p.y / 2, true);

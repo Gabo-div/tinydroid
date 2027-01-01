@@ -187,7 +187,7 @@ The port is open to this computer only, and it does not ask for a key. If an adb
 - One app is alive at a time, and every app gets a new process. `adb` stays connected over that. A plain `adb logcat` goes on with the next app, and so do the ports of `forward` and `reverse`. An open shell ends, and so does `logcat | grep` inside the device: filter on the computer instead.
 - The log begins anew with each app. `logcat -d` shows the lines of the app that is in front now.
 - The keyboard on the screen has plain letters, digits and signs. It suggests nothing and has no accents. `settings put secure show_ime_with_hard_keyboard 0` keeps it away ([usage](../../docs/usage.md#keyboard-and-bar-on-the-screen)).
-- A swipe that begins within 24 dp of the left or right edge goes back, and one up from the bar at the bottom goes home, as on a phone. To scroll, begin further inside. `settings put secure navigation_mode 0` gives three buttons instead, and `-1` no bar at all.
+- A swipe that begins within 24 dp of the left or right edge goes back, and one up from the bar at the bottom goes home, as on a phone. To scroll, begin further inside. `settings put secure navigation_mode 0` gives buttons instead, and `-1` no bar at all.
 - `pidof` and `ps` give every app the same number, 4321.
 - The device announces one processor, `arm64-v8a`.
 - `wm size` and `wm density` only tell what is there. Choose the screen with `--size` and `--dpi`.

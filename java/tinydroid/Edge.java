@@ -94,7 +94,6 @@ final class Edge {
         who = finger;
         held = action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_MOVE && on == held ? on : 0;
         if (held != was) Wm.get().bars();
-        // there is one app at a time, so there is no list of them that the square could show
         if (action == MotionEvent.ACTION_UP && on == was) { if (on == 1) back(from); else Wm.home(action); }
     }
 }

@@ -74,7 +74,7 @@ public class Settings extends Activity {
         if (!getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)) {
             row(l, tr("Keyboard on the screen"), tr("It comes when you tap a text field, as on a phone. You can still type with the keyboard of this computer."), false, Prefs::board, () -> Prefs.board(!Prefs.board()));
             section(l, tr("Bar at the bottom"));
-            String[] bar = { tr("Swipes"), tr("Three buttons"), tr("No bar") }, does = { tr("Swipe up from the bar to go to the home screen, and in from the left or right edge to go back."), tr("Back, Home and the square, which goes to the home screen, too."), tr("Apps have the whole height.") };
+            String[] bar = { tr("Swipes"), tr("Buttons"), tr("No bar") }, does = { tr("Swipe up from the bar to go to the home screen, and in from the left or right edge to go back."), tr("Back and Home."), tr("Apps have the whole height.") };
             for (int i = 0; i < Prefs.WAYS.length; i++) { int n = Prefs.WAYS[i]; row(l, bar[i], does[i], true, () -> Prefs.way() == n, () -> Prefs.way(n)); }
         }
         section(l, tr("Status bar"));

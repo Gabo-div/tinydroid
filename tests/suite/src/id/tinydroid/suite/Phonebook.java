@@ -49,10 +49,19 @@ class Phonebook {
             return false;
         });
     }
+    /** Touches a file in a list of ours: the whole line is one view, and says its name only to those who cannot see it. */
+    static void file(Suite s, String n) throws Exception {
+        until(s, () -> {
+            ArrayList<android.view.View> l = new ArrayList<>(); for (android.view.View w : Touch.windows()) w.findViewsWithText(l, n, android.view.View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+            for (android.view.View v : l) if (v.getParent() instanceof android.widget.AdapterView) { android.widget.AdapterView<?> a = (android.widget.AdapterView<?>) v.getParent(); int k = a.getPositionForView(v); return a.performItemClick(v, k, a.getItemIdAtPosition(k)); }
+            return false;
+        });
+    }
+    static byte[] bytes(ContentResolver r, Uri u) throws Exception { try (InputStream i = r.openInputStream(u)) { return Suite.all(i); } }
     static String ask(Suite s, Intent i, String... taps) throws Exception {
         // the window of the last question has to be gone, or its buttons are touched
         until(s, () -> s.hasWindowFocus() && Touch.windows().size() == 1);
-        Request.got.clear(); s.runOnUiThread(() -> s.startActivity(i)); for (String t : taps) if (t.startsWith("*")) row(s, t.substring(1)); else Touch.tap(s, t); return Request.got.poll(10, TimeUnit.SECONDS); }
+        Request.got.clear(); s.runOnUiThread(() -> s.startActivity(i)); for (String t : taps) if (t.startsWith("*")) row(s, t.substring(1)); else if (t.startsWith("/")) file(s, t.substring(1)); else Touch.tap(s, t); return Request.got.poll(10, TimeUnit.SECONDS); }
     static Intent want(Suite s, String... p) { return new Intent(s, Request.class).putExtra("p", p); }
     /** Every row, columns with a comma, rows with a line in between */
     static String all(Suite s, Uri u, String cols, String sel, String sort, String... args) {
@@ -116,8 +125,8 @@ class Phonebook {
         });
         s.test("permissions are asked for", () -> {
             try { r.query(Contacts.CONTENT_URI, null, null, null, null); eq(1, 2); } catch (SecurityException e) { eq(e.getMessage().contains("android.permission.READ_CONTACTS"), true); }
-            // there is no camera, so nobody is asked about it
-            eq(ask(s, want(s, permission.CAMERA)), "7[-1]");
+            // there is no microphone, so nobody is asked about it
+            eq(ask(s, want(s, permission.RECORD_AUDIO)), "7[-1]");
             eq(s.shouldShowRequestPermissionRationale(permission.READ_CONTACTS), false);
             eq(ask(s, want(s, permission.READ_CONTACTS), "Don't allow"), "7[-1]"); eq(s.shouldShowRequestPermissionRationale(permission.READ_CONTACTS), true);
             eq(ask(s, want(s, permission.READ_CONTACTS, permission.READ_CALENDAR), "Allow", "Allow"), "7[0, 0]");
@@ -126,6 +135,31 @@ class Phonebook {
             eq(ask(s, want(s, permission.WRITE_CONTACTS, permission.WRITE_CALENDAR)), "7[0, 0]");
             // after the second time nobody asks any more
             eq(ask(s, want(s, permission.READ_CALL_LOG), "Don't allow"), "7[-1]"); eq(ask(s, want(s, permission.READ_CALL_LOG), "Don't allow"), "7[-1]"); eq(ask(s, want(s, permission.READ_CALL_LOG)), "7[-1]"); eq(s.shouldShowRequestPermissionRationale(permission.READ_CALL_LOG), false);
+        });
+        s.test("a photo", () -> {
+            PackageManager m = s.getPackageManager(); Intent photo = new Intent(MediaStore.ACTION_IMAGE_CAPTURE); eq(photo.resolveActivity(m) != null, true); eq(m.queryIntentActivities(photo, 0).size(), 1);
+            // whoever names the permission in the manifest has to have it, although another app would take the photo
+            try { s.startActivityForResult(photo, 9); eq(1, 2); } catch (SecurityException e) { eq(e.getMessage().contains(permission.CAMERA), true); }
+            eq(ask(s, want(s, permission.CAMERA), "Don't allow"), "7[-1]"); eq(s.shouldShowRequestPermissionRationale(permission.CAMERA), true); eq(ask(s, want(s, permission.CAMERA), "Allow"), "7[0]");
+            // there is still nothing that an app could look through itself
+            eq(m.hasSystemFeature(PackageManager.FEATURE_CAMERA_ANY), false);
+            Uri to = r.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, of("_display_name", "photo.jpg", "mime_type", "image/jpeg")), red = r.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, of("_display_name", "red.png", "mime_type", "image/png"));
+            Intent i = new Intent(s, Request.class).putExtra("i", new Intent(photo).putExtra(MediaStore.EXTRA_OUTPUT, to));
+            eq(ask(s, i, "Cancel"), "9 0"); eq(ask(s, i, "Take photo"), "9 -1"); byte[] one = bytes(r, to);
+            BitmapFactory.Options o = new BitmapFactory.Options(); o.inJustDecodeBounds = true; BitmapFactory.decodeByteArray(one, 0, one.length, o); eq(o.outMimeType, "image/jpeg"); eq(Math.min(o.outWidth, o.outHeight) >= 1000, true);
+            // no two are the same
+            eq(ask(s, i, "Take photo"), "9 -1"); eq(Arrays.equals(one, bytes(r, to)), false);
+            // an app that does not say where to gets a small one
+            eq(ask(s, new Intent(s, Request.class).putExtra("i", photo), "Take photo"), "9 -1"); Bitmap small = Request.back.getParcelableExtra("data"); eq(small != null && Math.max(small.getWidth(), small.getHeight()) <= 320, true);
+            // a picture that somebody has chosen is the photo from then on, until there is to be one of ours again
+            Bitmap b = Bitmap.createBitmap(400, 300, Bitmap.Config.ARGB_8888); b.eraseColor(0xffff0000); try (OutputStream w = r.openOutputStream(red)) { b.compress(Bitmap.CompressFormat.PNG, 100, w); }
+            eq(ask(s, i, "Choose a picture", "/red.png", "Take photo"), "9 -1"); one = bytes(r, to); Bitmap c = BitmapFactory.decodeByteArray(one, 0, one.length); int x = c.getPixel(200, 150);
+            eq(c.getWidth() + "x" + c.getHeight(), "400x300"); if (Color.red(x) < 240 || Color.green(x) > 15 || Color.blue(x) > 15) throw new AssertionError(Integer.toHexString(x));
+            r.delete(red, null, null); eq(ask(s, i, "Take photo"), "9 -1"); eq(Arrays.equals(one, bytes(r, to)), true);
+            eq(ask(s, i, "Test picture", "Take photo"), "9 -1"); one = bytes(r, to); BitmapFactory.decodeByteArray(one, 0, one.length, o); eq(Math.min(o.outWidth, o.outHeight) >= 1000, true);
+            r.delete(to, null, null);
+            // what was allowed can be taken back on the page of the app
+            eq(ask(s, new Intent(s, Request.class).putExtra("i", new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + s.getPackageName()))), "*Camera", "Done"), "9 0"); eq(s.checkSelfPermission(permission.CAMERA), PackageManager.PERMISSION_DENIED);
         });
         s.test("contacts", () -> {
             eq(all(s, Contacts.CONTENT_URI, "_id", null, null), "");
@@ -224,6 +258,12 @@ class Phonebook {
             Uri k = r.insert(CallLog.Calls.CONTENT_URI, of("number", "0812", "type", 2, "date", 5L, "duration", 7L)); eq(all(s, CallLog.Calls.CONTENT_URI, "number type duration new", "number=?", null, "0812"), "0812,2,7,null"); eq(r.delete(k, null, null), 1);
             eq(BlockedNumberContract.canCurrentUserBlockNumbers(s), true); r.insert(BlockedNumberContract.BlockedNumbers.CONTENT_URI, of("original_number", "081200002222")); eq(BlockedNumberContract.isBlocked(s, "+6281200002222"), true); eq(BlockedNumberContract.unblock(s, "081200002222"), 1);
             eq(all(s, UserDictionary.Words.CONTENT_URI, "word", null, null), "");
+        });
+        s.test("photos of the app for messages", () -> {
+            // whoever has the messages may take photos, too, as on Android 11, until somebody takes that back on the page of the app
+            if (!s.getSystemService(RoleManager.class).isRoleHeld(RoleManager.ROLE_SMS)) eq(ask(s, new Intent(s, Request.class).putExtra("r", RoleManager.ROLE_SMS), "Set as default"), "8 -1");
+            eq(s.checkSelfPermission(permission.CAMERA), PackageManager.PERMISSION_GRANTED);
+            eq(ask(s, new Intent(s, Request.class).putExtra("i", new Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + s.getPackageName()))), "*Camera", "Done"), "9 0"); eq(s.checkSelfPermission(permission.CAMERA), PackageManager.PERMISSION_DENIED);
         });
     }
 }

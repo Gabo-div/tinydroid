@@ -643,6 +643,9 @@ Allow {0} to send and view SMS messages?
 Allow {0} to access your phone call logs?
 要允许“{0}”访问你的通话记录吗？
 
+Allow {0} to take pictures and record video?
+要允许“{0}”拍摄照片和录制视频吗？
+
 Allow {0} to see which apps are used and when?
 要允许“{0}”查看你使用过哪些应用，以及何时使用这些应用吗？
 
@@ -770,6 +773,12 @@ Alarm sound
 
 This picture can't be opened
 无法打开此图片
+
+Take photo
+拍照
+
+Test picture
+测试图片
 
 The picture can't be saved
 无法保存图片

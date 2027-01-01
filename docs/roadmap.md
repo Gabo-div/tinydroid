@@ -21,7 +21,7 @@ Nothing here has a date.
 | Of the other apps that an app sees, a search finds only the main activities and those that open links, not what else takes an intent, and no providers | `others` in `java/tinydroid/Pm.java` |
 | Other scripts and suggestions on the keyboard on the screen, and a phone's own keyboard staying away when somebody opens the page of a device there | `core/src/fw/soft.rs`, `host/src/serve.html` |
 | Debugger (JDWP) | `core/src/adb/`, `core/src/interp.rs` |
-| Camera, microphone, location, sensors | `java/tinydroid/Services.java`, `core/src/fw/bits.rs` |
+| A camera that an app opens itself, for a preview, codes or video (photos of the camera app are there: `Snap.java`); microphone, location, sensors | `java/tinydroid/Services.java`, `core/src/fw/bits.rs` |
 | A decoder for AV1 and one for VP9; now only apps that bring their own can play these | `core/src/h265/` shows how one is built in |
 | HE-AAC with its high frequencies | `core/src/sound/` |
 | MKV and WebM in `MediaPlayer`; `MediaExtractor` reads them already | `java/tinydroid/Player.java`, `Mkv.java` |

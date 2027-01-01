@@ -8,6 +8,7 @@
 - [Options](#options)
 - [Frame rate](#frame-rate)
 - [Keyboard and bar on the screen](#keyboard-and-bar-on-the-screen)
+- [Photos](#photos)
 - [Rotation, full screen and keys](#rotation-full-screen-and-keys)
 - [Game mode and graphics](#game-mode-and-graphics)
 - [Web pages in apps](#web-pages-in-apps)
@@ -193,6 +194,12 @@ The second one is the line "Keyboard on the screen" under "Device" in Settings.
 
 A television (`--tv`) has neither.
 
+## Photos
+
+There is no camera. But an app that leaves a photo to the camera app (`MediaStore.ACTION_IMAGE_CAPTURE`) gets one: a page opens with a test picture that has the date and the time in it, so that no two photos are the same. "Choose a picture" takes one from the device instead, for all apps, until you tap "Test picture".
+
+What needs a camera of its own stays without one: a preview inside the app, a scanner for QR codes, and video. An app that first asks whether the device has a camera is told that it has none.
+
 ## Rotation, full screen and keys
 
 The device turns when an app asks for it. Rotation and full screen are remembered for each app.
@@ -322,7 +329,7 @@ To measure yourself, build Tinydroid and run `python3 tests/perf/memory.py`, or 
 - Wallpapers that apps bring along are not used, and keyboards only by [tests](#developing-with-adb). Nobody sees those. The keyboard on the screen is always that of Tinydroid.
 - Programs in a terminal app: Ctrl-Z does nothing, and what is left running in the background ends with the app.
 - Native code only for arm64-v8a.
-- No camera, microphone, location, sensors, Bluetooth, NFC, USB or telephone, and no app can record the screen.
+- No camera, except for [photos that an app leaves to the camera app](#photos). No microphone, location, sensors, Bluetooth, NFC, USB or telephone, and no app can record the screen.
 - Video: H.264 and H.265 with 8 bits. VP9, AV1 and others only if the app brings a decoder. The built-in player does not open MKV and WebM.
 - Sound: AAC, MP3, Ogg Vorbis, Opus, FLAC and WAV. HE-AAC plays without its high frequencies.
 - Without a graphics card OpenGL ES 1.1 to 3.0 is drawn by the processor. That is fine for 2D games and too slow for heavy 3D games. ASTC textures need a card.

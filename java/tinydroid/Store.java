@@ -178,14 +178,14 @@ public final class Store {
     // ---- screens of the system, which run in the process of the app ----
     static boolean ours(String cls) { return cls.startsWith("tinydroid."); }
     /** Those that can be asked for by name */
-    private static final List<String> SCREENS = Arrays.asList("tinydroid.Pick", "tinydroid.Downloads", "tinydroid.Paper", "tinydroid.Share", "tinydroid.Allow", "tinydroid.Ask", "tinydroid.Crop", "tinydroid.Whom", "tinydroid.Install", Place.PAGE, KeyPage.PAGE);
+    private static final List<String> SCREENS = Arrays.asList("tinydroid.Pick", "tinydroid.Downloads", "tinydroid.Paper", "tinydroid.Share", "tinydroid.Allow", "tinydroid.Ask", "tinydroid.Crop", Snap.PAGE, "tinydroid.Whom", "tinydroid.Install", Place.PAGE, KeyPage.PAGE);
     static ActivityInfo screen(String cls) {
         ActivityInfo a = new ActivityInfo();
         ApplicationInfo p = a.applicationInfo = new ApplicationInfo();
         // without a source of its own it gets the resources of the framework and nothing else
         p.packageName = a.packageName = "android"; p.processName = a.processName = Pm.get().app.applicationInfo.processName; p.uid = Pm.UID; p.targetSdkVersion = 30; p.minSdkVersion = 30; p.dataDir = p.credentialProtectedDataDir = p.deviceProtectedDataDir = "/data/system"; p.enabled = true; p.flags = ApplicationInfo.FLAG_SYSTEM | ApplicationInfo.FLAG_INSTALLED | ApplicationInfo.FLAG_HAS_CODE | ApplicationInfo.FLAG_SUPPORTS_RTL;
-        a.name = cls; a.enabled = a.exported = true; a.nonLocalizedLabel = p.nonLocalizedLabel = tr("Files");
-        a.theme = !cls.equals("tinydroid.Pick") && !cls.equals("tinydroid.Downloads") && !cls.equals("tinydroid.Crop") && !cls.equals(Place.PAGE) && !cls.equals(KeyPage.PAGE) ? android.R.style.Theme_Translucent_NoTitleBar : android.R.style.Theme_Material_Light_NoActionBar;
+        a.name = cls; a.enabled = a.exported = true; a.nonLocalizedLabel = p.nonLocalizedLabel = cls.equals(Snap.PAGE) ? tr("Camera") : tr("Files");
+        a.theme = !cls.equals("tinydroid.Pick") && !cls.equals("tinydroid.Downloads") && !cls.equals("tinydroid.Crop") && !cls.equals(Snap.PAGE) && !cls.equals(Place.PAGE) && !cls.equals(KeyPage.PAGE) ? android.R.style.Theme_Translucent_NoTitleBar : android.R.style.Theme_Material_Light_NoActionBar;
         a.softInputMode = android.view.WindowManager.LayoutParams.SOFT_INPUT_STATE_HIDDEN;
         // where the language is chosen everything is written anew in it
         a.configChanges = cls.equals(Place.PAGE) ? ~(ActivityInfo.CONFIG_LOCALE | ActivityInfo.CONFIG_LAYOUT_DIRECTION) : -1;
@@ -202,6 +202,7 @@ public final class Store {
         if (a == null || p != null && !p.endsWith(".documentsui")) return null;
         switch (a) {
             case Crop.ACTION: return "tinydroid.Crop";
+            case android.provider.MediaStore.ACTION_IMAGE_CAPTURE: return Snap.PAGE;
             case android.app.DownloadManager.ACTION_VIEW_DOWNLOADS: return "tinydroid.Downloads";
             case Intent.ACTION_GET_CONTENT: case Intent.ACTION_OPEN_DOCUMENT: case Intent.ACTION_CREATE_DOCUMENT: case Intent.ACTION_OPEN_DOCUMENT_TREE: case "android.provider.action.PICK_IMAGES": return "tinydroid.Pick";
             case Intent.ACTION_PICK: { Uri u = i.getData(); return u != null && MEDIA.equals(u.getAuthority()) || t != null && (t.startsWith("image/") || t.startsWith("video/") || t.startsWith("audio/")) ? "tinydroid.Pick" : null; }

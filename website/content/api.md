@@ -188,6 +188,7 @@ The port is open to this computer only, and it does not ask for a key. If an adb
 - The log begins anew with each app. `logcat -d` shows the lines of the app that is in front now.
 - The keyboard on the screen has Latin letters, digits and signs. Accents come up above a letter that is held, and it suggests nothing. `settings put secure show_ime_with_hard_keyboard 0` keeps it away ([usage](../../docs/usage.md#keyboard-and-bar-on-the-screen)).
 - A swipe that begins within 24 dp of the left or right edge goes back, and one up from the bar at the bottom goes home, as on a phone. To scroll, begin further inside. `settings put secure navigation_mode 0` gives buttons instead, and `-1` no bar at all.
+- There is no camera. For `MediaStore.ACTION_IMAGE_CAPTURE` a page with a test picture opens, and a tap on "Take photo" gives it to the app.
 - `pidof` and `ps` give every app the same number, 4321.
 - The device announces one processor, `arm64-v8a`.
 - `wm size` and `wm density` only tell what is there. Choose the screen with `--size` and `--dpi`.

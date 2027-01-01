@@ -46,6 +46,8 @@ public abstract class Atm extends IActivityTaskManager.Stub {
     }
     /** Does this belong to the activity in front? */
     boolean front(IBinder t) { return resumed != null && resumed.token == t; }
+    /** Is the home screen in front, and not another page of its app? */
+    boolean atHome() { return resumed != null && resumed.info.name.equals("id.tinydroid.home.Home"); }
     /** Is this activity currently visible on the screen? */
     boolean visible(IBinder t) { Act a = of(t); return a != null && a.visible && !a.finishing; }
     synchronized ActivityInfo info(IBinder t) { Act a = of(t); return a == null ? null : a.info; }

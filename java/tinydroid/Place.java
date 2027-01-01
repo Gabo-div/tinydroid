@@ -27,7 +27,7 @@ public final class Place extends Activity implements LocalePickerWithRegion.Loca
         super.onCreate(b);
         // (another language makes this screen anew: Store.screen)
         names = null;
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        Browse.page(this, -1);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(-1);
         TextView title = text(tr("Language and time"), 20, -1);

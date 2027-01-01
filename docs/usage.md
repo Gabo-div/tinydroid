@@ -102,7 +102,7 @@ A helper that runs beside the app ends with it, too. If it listens at a port tha
 
 The home screen is drawn by one view, but for such tools each app on it is a view with its name, as in other launchers. `tapOn: "Calculator"` opens it, and a long press its menu.
 
-Nobody sees a keyboard on the screen, but for `adb` and for tests there is one where a phone has it: after a tap into a field, the first `input keyevent BACK` closes it and does nothing else. `dumpsys input_method` says `mInputShown=true` until then.
+After a tap into a field the [keyboard](#keyboard-and-bar-on-the-screen) comes, and the first `input keyevent BACK` closes it and does nothing else. `dumpsys input_method` says `mInputShown=true` until then. `input text` writes whether it is there or not. For tests that need the whole screen, `settings put secure show_ime_with_hard_keyboard 0` keeps it away. The rules for Back stay the same then.
 
 Dialogs and menus fade or slide in, as on a phone. Tests are quicker without that: `settings put global window_animation_scale 0`.
 
@@ -165,6 +165,31 @@ A film of the screen (`screenrecord`, tools that show it) has what the device dr
 
 The status bar shows how much RAM is in use. Under "Status bar" in Settings one line hides that, and another one shows the frame rate beside it.
 
+## Keyboard and bar on the screen
+
+A tap into a text field brings up a keyboard, and the app makes room for it as on a phone. So you can see whether a form moves up or whether something of it stays covered. The keys fit the field: letters, digits, a telephone number, a date, an address of e-mail or of a page. Hold the key that deletes, and it goes on. Tap shift twice, and the capitals stay. The keyboard of the computer types into the same field, and it is the one for accents and other scripts. The one on the screen has letters without accents, and it suggests no words.
+
+Back closes the keyboard first, and only the next Back is for the app.
+
+The bar at the bottom is one of three, and Settings has the choice under "Bar at the bottom":
+
+| Choice | `navigation_mode` | What it does |
+|---|---|---|
+| Swipes | 2 | A thin bar, 16 dp high. Swipe up from it to go to the home screen, and in from the left or right edge to go back. An arrow shows how far you are; swipe back out to stay. |
+| Three buttons | 0 | A bar 48 dp high with Back, Home and the square. The square goes to the home screen, too, because there is no list of open apps. The bar stays at the bottom when the device lies on its side. |
+| No bar | -1 | Apps have the whole height. |
+
+Apps are told which one is there, as on Android 11. They get its height as insets (`WindowInsets`, `react-native-safe-area-context`, `SafeAreaView`), and hear of it at once when you choose another one. An app that keeps a part of an edge for itself (`setSystemGestureExclusionRects`) gets the swipes there. In game mode neither of the two bars is shown, and there are no swipes for Back and Home.
+
+With `adb`:
+
+    adb shell settings put secure navigation_mode 0                 # three buttons; 2: swipes, -1: no bar
+    adb shell settings put secure show_ime_with_hard_keyboard 0     # no keyboard on the screen; 1: with it
+
+The second one is the line "Keyboard on the screen" under "Device" in Settings.
+
+A television (`--tv`) has neither.
+
 ## Rotation, full screen and keys
 
 The device turns when an app asks for it. Rotation and full screen are remembered for each app.
@@ -176,11 +201,11 @@ The device turns when an app asks for it. Rotation and full screen are remembere
 | F10 | show the frame rate |
 | Ctrl+V | paste text |
 | Ctrl+Shift+F9 | what the keys do in this game (see below) |
-| Esc, right mouse button | Back |
+| Esc, right mouse button | Back; closes the keyboard on the screen first |
 | Arrows, Enter | on the home screen: go to an app and open it; hold Enter for its menu |
 | Wheel | scroll |
 
-The keyboard types into the text field that has the focus. If there is none, apps get the keys themselves, which games use (arrows, WASD, Space, Enter).
+The keyboard of the computer types into the text field that has the focus. If there is none, apps get the keys themselves, which games use (arrows, WASD, Space, Enter).
 
 **Gamepad in the browser.** Click the screen, press and release a button on a standard controller, then press Ctrl+Shift+F9. Press a button instead of a key. A○ is the bottom face button. For a stick, move the left stick or press the directional pad, let go, click "Stick" and choose its center. The stick acts as four directions, including pairs for diagonals. One controller works at a time. After leaving the window, release all buttons and center the stick before playing again.
 
@@ -291,7 +316,7 @@ To measure yourself, build Tinydroid and run `python3 tests/perf/memory.py`, or 
 - One app at a time. Nothing goes on in the background: jobs and alarms run while their app is open. So does what it notifies about: a dot beside the clock says that there is something, and pulling at the status bar shows it. Of the tools that drive an app from an app of their own, only those work whose [helper runs beside it](#developing-with-adb).
 - Games with an anti-cheat that checks what they run on are not supported.
 - An app has one process. A service that its manifest puts into a second one is not started; if the app binds to it, it runs in the same process. Only an app that wants several services of a kind at once, as Firefox does for its pages, gets something like a process for each.
-- Wallpapers that apps bring along are not used, and keyboards only by [tests](#developing-with-adb). Nobody sees those.
+- Wallpapers that apps bring along are not used, and keyboards only by [tests](#developing-with-adb). Nobody sees those. The keyboard on the screen is always that of Tinydroid.
 - Programs in a terminal app: Ctrl-Z does nothing, and what is left running in the background ends with the app.
 - Native code only for arm64-v8a.
 - No camera, microphone, location, sensors, Bluetooth, NFC, USB or telephone, and no app can record the screen.

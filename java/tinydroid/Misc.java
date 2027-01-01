@@ -46,6 +46,8 @@ public final class Misc {
             if (id != 0) return Boards.info(id);
             int[] d = Sys.display();
             DisplayInfo i = sized(0, d[0], d[1], d[2]);
+            int f = Wm.footHeight();
+            i.appHeight -= f; i.smallestNominalAppHeight -= f; i.largestNominalAppHeight -= f;
             i.type = android.view.Display.TYPE_INTERNAL; i.name = "Tinydroid"; i.uniqueId = "local:0"; i.address = DisplayAddress.fromPhysicalDisplayId(0);
             i.flags = android.view.Display.FLAG_SECURE | android.view.Display.FLAG_SUPPORTS_PROTECTED_BUFFERS;
             i.rotation = d[4]; i.state = android.view.Display.STATE_ON;
@@ -234,9 +236,12 @@ public final class Misc {
         private static boolean typing, field, shown, away;
         private static void typing() { boolean t = (field || shown) && !away; if (t != typing) { typing = t; Sys.host("typing " + (t ? 1 : 0)); } }
         /** The keys are for somebody else (KeyEditor), whatever the app does meanwhile, or again for whoever writes text. */
-        static void away(boolean on) { away = on; typing(); }
-        /** Would a phone have its keyboard on the screen now? Nobody sees one here, but tests and tools count on it. */
+        static void away(boolean on) { away = on; typing(); Soft.follow(); }
+        /** Would a phone have its keyboard on the screen now? Ours is there then, unless somebody does without it (Boot.board). Tests and tools count on this either way. */
         static boolean up;
+        static boolean wanted() { return up && own == null && !away && Boot.board(); }
+        /** The window has shown it or sent it away without a word to us. */
+        static void turned(boolean on) { up = shown = on; Sys.host("ime " + (on ? 1 : 0)); typing(); }
         private static boolean closing;
         private static IBinder window;
         /** The window that gets the focus says what it wants of the keyboard (as InputMethodManagerService takes it) */
@@ -261,7 +266,7 @@ public final class Misc {
             if (e.getAction() == KeyEvent.ACTION_DOWN && e.getRepeatCount() == 0) closing = up;
             if (!closing) return false;
             for (View v : WindowManagerGlobal.getInstance().getWindowViews()) if (v.hasWindowFocus() && v.dispatchKeyEventPreIme(e)) return true;
-            if (e.getAction() == KeyEvent.ACTION_UP) { up = shown = false; Sys.host("ime 0"); typing(); }
+            if (e.getAction() == KeyEvent.ACTION_UP) { turned(false); Soft.follow(); }
             return true;
         }
         static final String OURS = "tinydroid/.Ime";
@@ -283,6 +288,7 @@ public final class Misc {
             if (id.equals(chosen())) return;
             Own was = own;
             own = id.equals(OURS) ? null : new Own(id);
+            Soft.follow();
             if (was != null) Am.get().unbindService(was);
             if (own != null) Am.get().bindService(null, null, asks().setComponent(ComponentName.unflattenFromString(id)), null, own, Context.BIND_AUTO_CREATE, "android", 0);
         }
@@ -304,11 +310,17 @@ public final class Misc {
             if (a != null) { ic = x; ei = a; lacks = miss; if (own != null) own.starts(); field = x != null && a.inputType != 0 && (f & 2) != 0; shown &= x != null && a.inputType != 0; typing(); }
             if (c != null && client != c.asBinder()) { client = c.asBinder(); try { c.setActive(true, false); } catch (RemoteException e) { } }
             if (a == null || a.inputType == 0) Sys.host("ime 0");
+            Soft.follow();
             return new InputBindResult(InputBindResult.ResultCode.SUCCESS_WAITING_IME_SESSION, null, null, OURS, 1, null);
         }
-        public boolean showSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { if (!away) Sys.host("ime 1"); shown = up = true; typing(); if (r != null) r.send(2, null); return true; }
-        public boolean hideSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { Sys.host("ime 0"); shown = up = false; typing(); if (r != null) r.send(3, null); return true; }
+        public boolean showSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { if (!away) Sys.host("ime 1"); shown = up = true; typing(); Soft.follow(); if (r != null) r.send(2, null); return true; }
+        public boolean hideSoftInput(IInputMethodClient c, IBinder w, int f, ResultReceiver r) { Sys.host("ime 0"); shown = up = false; typing(); Soft.follow(); if (r != null) r.send(3, null); return true; }
         static boolean commit(String s) { half = false; if (ic == null) return false; try { ic.commitText(s, 1); return true; } catch (RemoteException e) { return false; } }
+        /** A key of the keyboard on the screen that is no letter */
+        static void press(int key) {
+            long now = SystemClock.uptimeMillis();
+            if (ic != null) try { for (int a = 0; a < 2; a++) ic.sendKeyEvent(new KeyEvent(now, now, a, key, 0, 0, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_SOFT_KEYBOARD | KeyEvent.FLAG_KEEP_TOUCH_MODE)); } catch (RemoteException e) { }
+        }
         private static boolean half;
         static void compose(String s) { if (ic == null || s.isEmpty() && !half) return; half = !s.isEmpty(); try { ic.setComposingText(s, 1); if (!half) ic.finishComposingText(); } catch (RemoteException e) { } }
         static boolean action() { if (ic == null || ei == null) return false; int k = ei.imeOptions & EditorInfo.IME_MASK_ACTION; if (k == 0 || k == 1 || (ei.imeOptions & EditorInfo.IME_FLAG_NO_ENTER_ACTION) != 0) return false; try { ic.performEditorAction(k); return true; } catch (RemoteException e) { return false; } }

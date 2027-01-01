@@ -56,8 +56,16 @@ public class Browse extends Activity {
         t.setOnClickListener(v -> r.run());
         return t;
     }
-    /** A screen that is only a question lets what lies behind it show, also behind the status bar. */
-    static void clear(Activity a) { Window w = a.getWindow(); w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS); w.setStatusBarColor(0); w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_STABLE); }
+    /** A page begins behind the status bar, and its last colour goes on behind the bar at the bottom. */
+    public static void page(Activity a, int last) {
+        Window w = a.getWindow();
+        w.setStatusBarColor(0); w.setNavigationBarColor(last);
+        w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | (Color.luminance(last) > 0.5f ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
+    }
+    /** Nothing at all is painted behind the bar at the bottom. (Only after the window has read its theme, which has its own say in this) */
+    public static void through(Activity a) { a.getWindow().setNavigationBarColor(0); a.getWindow().setNavigationBarContrastEnforced(false); }
+    /** A screen that is only a question lets what lies behind it show, also behind the bars. */
+    static void clear(Activity a) { Window w = a.getWindow(); w.addFlags(WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS); w.setStatusBarColor(0); w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION | View.SYSTEM_UI_FLAG_LAYOUT_STABLE); through(a); }
     /** Dialogs in the colours of the rest. A title is often a question with the name of an app in it, and what matters may be its last word: Android would end it in dots after two lines. */
     public static void show(AlertDialog.Builder b) {
         AlertDialog d = b.show();
@@ -68,8 +76,7 @@ public class Browse extends Activity {
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         if (b != null) { dir = new File(b.getString("dir", dir.getPath())); sort = b.getInt("sort"); ArrayList<String> m = b.getStringArrayList("marked"); if (m != null) for (String s : m) marked.add(new File(s)); }
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
-        getWindow().setStatusBarColor(0);
+        page(this, Color.WHITE);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);

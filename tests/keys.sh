@@ -109,11 +109,13 @@ key(p, 0, 29); came('down 0: 0@72,640'); q = page(); says('another tab', came('u
 key(q, 0, 29); says('pressed again', came('down 0: 0@72,640', 2)); q.s.close(); says('closed', came('up 0: 0@72,640', 2))
 p = page(); says('a new page', typing(p))
 key(p, 0, *range(29, 39)); finger(p, 500, 300); key(p, 1, *range(29, 39)); p.say('w 360 500 0 -200 1'); says('the wheel after eleven fingers', came('down 0: 0@360,500'))
+# the finger that a wheel is goes nowhere from the bar at the bottom
+came('up 0: 0@360,283'); p.say('w 360 1270 0 -600 1'); says('the wheel above the bar', came('up 0: 0@360,653'))
 finger(p, 360, 1230); says('a field', typing(p)); p = page(); says('and a new page', typing(p))
 key(p, 0, 3); key(p, 1, 3); says('another app', typing(p))
 END
 kill $M; wait $M 2> /dev/null
-ok "a page that is gone holds no key, and a new one knows whether somebody writes" "[ \"\$(sed 's/.*: //' $T/page | paste -sd'|')\" = 'True|True|True|typing 0|True|typing 1|typing 1|typing 0' ]" $T/page
+ok "a page that is gone holds no key, and a new one knows whether somebody writes" "[ \"\$(sed 's/.*: //' $T/page | paste -sd'|')\" = 'True|True|True|typing 0|True|True|typing 1|typing 1|typing 0' ]" $T/page
 
 # ---- what the pages say of keys, that of --serve and that of the version for browsers, with the browser that is on this computer and nothing behind them ----
 C=${TINYDROID_BROWSER:-$(command -v google-chrome-stable google-chrome chromium chromium-browser microsoft-edge brave-browser | head -1)}

@@ -71,7 +71,7 @@ public final class Crop extends Activity {
         float d = getResources().getDisplayMetrics().density;
         LinearLayout root = new LinearLayout(this), foot = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(0xff101010); root.setFitsSystemWindows(true);
-        getWindow().setStatusBarColor(0xff101010);
+        getWindow().setStatusBarColor(0xff101010); getWindow().setNavigationBarColor(0xff101010);
         root.addView(view = new Frame(), new LinearLayout.LayoutParams(-1, 0, 1));
         foot.setGravity(Gravity.END); foot.setPadding((int) (8 * d), (int) (8 * d), (int) (8 * d), (int) (8 * d));
         for (int k = 0; k < 2; k++) { boolean yes = k == 1; Button x = new Button(this, null, android.R.attr.borderlessButtonStyle); x.setText(yes ? tr("Done") : tr("Cancel")); x.setTextColor(0xff8ab4f8); x.setOnClickListener(v -> { if (yes) done(); else finish(); }); foot.addView(x); }

@@ -215,6 +215,33 @@ Bahasa dan waktu
 Language, region, time zone and clock. Until you choose something, they are the same as on this computer.
 Bahasa, wilayah, zona waktu, dan format jam. Selama tidak dipilih, semuanya seperti komputer ini.
 
+Keyboard on the screen
+Keyboard di layar
+
+It comes when you tap a text field, as on a phone. You can still type with the keyboard of this computer.
+Muncul saat kamu mengetuk kolom teks, seperti di ponsel. Keyboard komputer ini tetap bisa dipakai.
+
+Bar at the bottom
+Bilah di bawah
+
+Swipes
+Usapan
+
+Three buttons
+Tiga tombol
+
+No bar
+Tanpa bilah
+
+Swipe up from the bar to go to the home screen, and in from the left or right edge to go back.
+Usap ke atas dari bilah untuk ke beranda, dan ke dalam dari tepi kiri atau kanan untuk kembali.
+
+Back, Home and the square, which goes to the home screen, too.
+Kembali, Beranda, dan kotak yang juga menuju beranda.
+
+Apps have the whole height.
+Aplikasi memakai seluruh tinggi layar.
+
 Status bar
 Bilah status
 

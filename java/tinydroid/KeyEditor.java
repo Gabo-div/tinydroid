@@ -17,6 +17,7 @@ import static tinydroid.Sys.tr;
  */
 final class KeyEditor {
     private static KeyEditor now;
+    static boolean open() { return now != null; }
     /** Ctrl+Shift+F9: it opens, or it is done. Called by the runtime. */
     static void toggle(String s) {
         if (now != null) now.done();
@@ -77,10 +78,11 @@ final class KeyEditor {
         LinearLayout.LayoutParams e = new LinearLayout.LayoutParams(-2, -2); e.gravity = Gravity.END;
         // (as wide as that for every text, so that the buttons stay where they are)
         bar.addView(hint, new LinearLayout.LayoutParams(dp(310), -2)); bar.addView(buttons, e);
-        FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL); l.topMargin = dp(32); l.bottomMargin = dp(12);
+        FrameLayout.LayoutParams l = new FrameLayout.LayoutParams(-2, -2, Gravity.TOP | Gravity.CENTER_HORIZONTAL); l.topMargin = dp(32); l.bottomMargin = dp(12) + Wm.footHeight();
         all.addView(bar, l);
         begin();
         WindowManager.LayoutParams a = new WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS | WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE, PixelFormat.TRANSLUCENT);
+        a.setFitInsetsTypes(0);
         a.setTitle("KeyEditor");
         w.addView(all, a);
     }

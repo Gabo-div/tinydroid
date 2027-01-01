@@ -180,15 +180,26 @@ public final class Boot {
         String s = chosen("system", "font_scale");
         try { float f = s == null ? 1 : Float.parseFloat(s); return f >= 0.25f && f <= 5 ? f : 1; } catch (NumberFormatException e) { return 1; }
     }
+    /** Does a keyboard come onto the screen, though the computer has one? (The setting that a phone has for one with keys) */
+    static boolean board() { return !tv() && !"0".equals(chosen("secure", "show_ime_with_hard_keyboard")); }
+    private static int foot, way;
+    /** How one gets around, by Android's numbers for it: 2 with swipes, 0 with buttons in the bar at the bottom. Below 0 there is no such bar, only what the window of the computer has. */
+    static int way() { config(); return way; }
+    /** How high that bar is */
+    static int foot() { config(); return foot; }
     static Configuration config() {
         if (cfg != null) return cfg;
         int[] d = Sys.display();
         Configuration c = new Configuration();
         c.setToDefaults();
         c.fontScale = letters();
+        String n = chosen("secure", "navigation_mode");
+        way = tv() || n != null && n.startsWith("-") ? -1 : "0".equals(n) ? 0 : 2;
+        foot = way < 0 ? 0 : ((way == 0 ? 48 : 16) * d[2] + 80) / 160;
+        Sys.host("way " + way);
         c.densityDpi = d[2];
         c.screenWidthDp = c.compatScreenWidthDp = d[0] * 160 / d[2];
-        c.screenHeightDp = c.compatScreenHeightDp = (d[1] - Wm.barHeight()) * 160 / d[2];
+        c.screenHeightDp = c.compatScreenHeightDp = (d[1] - Wm.barHeight() - foot) * 160 / d[2];
         c.smallestScreenWidthDp = c.compatSmallestScreenWidthDp = Math.min(d[0], d[1]) * 160 / d[2];
         c.orientation = d[0] <= d[1] ? Configuration.ORIENTATION_PORTRAIT : Configuration.ORIENTATION_LANDSCAPE;
         c.screenLayout = Configuration.reduceScreenLayout(Configuration.resetScreenLayout(0), Math.max(d[0], d[1]) * 160 / d[2], Math.min(d[0], d[1]) * 160 / d[2]);
@@ -203,7 +214,7 @@ public final class Boot {
         c.uiMode = (tv() ? Configuration.UI_MODE_TYPE_TELEVISION : Configuration.UI_MODE_TYPE_NORMAL) | (dark() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
         c.setLocales(locales);
         c.windowConfiguration.setBounds(new Rect(0, 0, d[0], d[1]));
-        c.windowConfiguration.setAppBounds(new Rect(0, 0, d[0], d[1]));
+        c.windowConfiguration.setAppBounds(new Rect(0, 0, d[0], d[1] - foot));
         c.windowConfiguration.setWindowingMode(1);
         c.windowConfiguration.setActivityType(1);
         c.windowConfiguration.setRotation(d[4]);

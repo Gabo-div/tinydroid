@@ -39,6 +39,7 @@ final class Shade {
         all.addView(s, new FrameLayout.LayoutParams(-1, -2));
         fill();
         WindowManager.LayoutParams p = new WindowManager.LayoutParams(-1, -1, WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY, WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS, PixelFormat.TRANSLUCENT);
+        p.setFitInsetsTypes(0);
         p.setTitle("Shade");
         w.addView(all, p);
     }

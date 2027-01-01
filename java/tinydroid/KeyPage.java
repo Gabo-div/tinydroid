@@ -21,7 +21,7 @@ public final class KeyPage extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        Browse.clear(this);
+        Browse.page(this, -1);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(-1);
         TextView title = text(tr("Keys for games"), 20, -1);

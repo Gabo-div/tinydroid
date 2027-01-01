@@ -209,7 +209,7 @@ def hands(d):
         t = {x.get('text'): x for x in XML.fromstring(d.out('cat /sdcard/x.xml')).iter('node')}
         d.ok(f'{n}what is on the screen', {'pressed 3', 'a b'} <= set(t) and t['pressed 3'].get('package') == p, list(t))
         d.like(f'{n}its views', 'android.widget.EditText', d.out('dumpsys activity top'))
-        # nobody sees a keyboard here, but whoever takes this for a phone closes it with Back
+        # whoever takes this for a phone closes its keyboard with Back
         up = lambda: (d.out('dumpsys input_method | grep -o mInputShown=.*'), bool(d.front(p))); d.eq(f'{n}who writes has a keyboard', up(), ('mInputShown=true', True)); d.sh('input keyevent 4'); d.eq(f'{n}Back closes it, and nothing else', up(), ('mInputShown=false', True)); d.sh('input tap 200 540; input keyevent 111'); d.eq(f'{n}so does Escape', up(), ('mInputShown=false', True))
         d.says(f'{n}monkey: events', 0, '^Events injected: 60$', 'shell', f'monkey -p {p} -s 7 --throttle 5 60')
         d.sh('input tap 200 540')
@@ -527,6 +527,38 @@ def bar(d):
     settings(); time.sleep(1.2); d.eq('it stays away after a new start', ink(), 0)
     # (there may be more on the page by now)
     tap(places()['Show RAM']); d.ok('there again', d.until(lambda: ink() > 60, 5), ink()); d.ok('as if nobody had chosen anything', not any(x.startswith('ram=') for x in prefs()), prefs())
+
+def below(d):
+    """What lies at the bottom of the screen: the keyboard, and the bar that one swipes up from, or that has buttons. Somebody can do without either of them"""
+    at = lambda x, y: d.picture()[2](x, y); field = 'input tap 200 540'; HANDLE, GROUND = (360, 1266), (720 // 2, 742)
+    light, there = lambda c: min(c) > 200, lambda: at(*GROUND) == (232, 234, 237); says = lambda: d.out('dumpsys input_method | grep -o mInputShown=.*')
+    texts = lambda: re.findall(r'text="([^"]+)"', d.out('uiautomator dump /dev/tty')); on = lambda k: d.out(f'settings get secure {k}'); BOARD, BAR = 'show_ime_with_hard_keyboard', 'navigation_mode'
+    d.open(DEV); d.ok('a bar with a handle', light(at(*HANDLE)) and not any(at(360, 1254)), (at(*HANDLE), at(360, 1254))); d.eq('and no keyboard yet', (there(), on(BOARD), on(BAR)), (False, '1', '2'))
+    d.sh(field); d.ok('who writes has a keyboard', d.until(there, 5), at(*GROUND)); d.sh('input tap 36 800; input text ab; input tap 684 800'); d.ok('it writes, and so does whoever has keys', d.until(lambda: 'qabp' in texts(), 5), texts())
+    d.sh('input keyevent 4'); d.ok('Back sends it away', d.until(lambda: not there(), 5) and d.front(DEV)); d.sh(field); d.until(there, 5)
+    d.sh(f'settings put secure {BOARD} 0'); d.eq('somebody has no use for it', (bool(d.until(lambda: not there(), 5)), says()), (True, 'mInputShown=true')); d.sh('input text c'); d.ok('and writes', d.until(lambda: 'qabpc' in texts(), 5), texts()); d.sh(f'settings put secure {BOARD} 1'); d.ok('there again', d.until(there, 5)); d.sh('input keyevent 4')
+    d.sh(f'settings put secure {BAR} -1'); d.ok('no bar', d.until(lambda: at(*HANDLE) == at(360, 1254) and light(at(360, 1278)), 5), (at(*HANDLE), at(360, 1254))); d.sh('input swipe 360 1276 360 700 200'); time.sleep(1); d.ok('and nothing to swipe up from', d.front(DEV)); d.sh(f'settings put secure {BAR} 2'); d.ok('the bar again', d.until(lambda: not any(at(360, 1254)), 5), at(360, 1254))
+    # a finger that comes back has thought better of it, and one on the page has nothing to do with it
+    d.sh('input motionevent DOWN 360 1276; input motionevent MOVE 360 900; input motionevent MOVE 360 1270; input motionevent UP 360 1270; input swipe 360 1200 360 700 200'); time.sleep(1); d.ok('it stays', d.front(DEV)); d.sh('input swipe 360 1276 360 700 200'); d.ok('one swipes up to go home', d.front(HOME), d.out('dumpsys window'))
+    d.open(DEV); d.sh('input swipe 700 500 300 520 200'); d.ok('one swipes in from a side to go back', d.front(HOME), d.out('dumpsys window'))
+    # Back, Home and the square, as phones without such swipes have them: lines of light, and the bar belongs to them alone
+    button = lambda n: f'input tap {n * 240 - 120} 1232'; ring = lambda: (light(at(344, 1232)), light(at(360, 1232)), light(at(*HANDLE)))
+    d.sh(f'settings put secure {BAR} 0'); d.open(DEV); d.ok('three buttons', d.until(lambda: ring() == (True, False, False), 5), ring()); d.sh(field); d.until(lambda: at(360, 678) == (232, 234, 237), 5); d.sh(button(1)); d.ok('Back sends the keyboard away', d.until(lambda: at(360, 678) != (232, 234, 237), 5) and d.front(DEV)); d.sh(button(1)); d.ok('and then goes back', d.front(HOME))
+    for n, name in ((2, 'Home'), (3, 'the square')): d.open(DEV); d.sh('input swipe 360 1276 360 700 200'); time.sleep(.5); d.ok('nobody swipes there', d.front(DEV)); d.sh(button(n)); d.ok(f'{name} goes home', d.front(HOME))
+    d.sh(f'settings put secure {BAR} 2')
+    # tools send fingers of their own, and the settings lie in the same app as the home screen
+    d.a('install', '-r', helper()); swipe = lambda a, b: d.out(f'am instrument -w -e ask "swipe 360 {a} {b}" id.tinydroid.beside/.Helper'); shown = lambda p: f'{HOME}/{HOME}.{p}}}' in d.out('dumpsys window | grep mCurrentFocus')
+    preferences(d); swipe(1200, 700); time.sleep(1); d.ok('a tool swipes over the page', shown('Settings')); swipe(1276, 700); d.ok('and up from the bar', d.until(lambda: shown('Home'), 5), d.out('dumpsys window | grep mCurrentFocus'))
+    # the settings have a line for each
+    for name, key, was, no in (('Keyboard on the screen', BOARD, '1', '0'), ('Three buttons', BAR, '2', '0'), ('No bar', BAR, '2', '-1'), ('Swipes', BAR, '0', '2')):
+        d.sh(f'settings put secure {key} {was}'); preferences(d); place = lambda: re.search(rf'text="{name}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', d.out('uiautomator dump /dev/tty'))
+        for _ in range(8):
+            if place(): break
+            d.sh('input swipe 360 1000 360 500 200'); time.sleep(.8)
+        m = place()
+        if not d.ok(f'a line for it: {name}', m, texts()): continue
+        x, y = (int(m[1]) + int(m[3])) // 2, (int(m[2]) + int(m[4])) // 2; d.sh(f'input tap {x} {y}'); d.eq(f'it does something: {name}', (d.until(lambda: on(key) == no, 5), on(key)), (True, no))
+    d.sh(f'settings put secure {BOARD} 1; settings put secure {BAR} 2')
 
 def network(d):
     """Where the computer is for an app, `adb reverse` and `adb forward`"""
@@ -878,7 +910,7 @@ def windows(d):
     d.open(DEV, '--es do still'); d.hears('a white page', '^still$'); d.until(lambda: look() == (1280, 255))
     for times in 10, 0:
         d.sh(f'settings put global window_animation_scale {times}')
-        for what, do, end in ('comes', comes, (680, 128)), ('goes', goes, (1280, 255)):
+        for what, do, end in ('comes', comes, (648, 128)), ('goes', goes, (1280, 255)):
             l = seen(do, 4.5 if times else 1.5); d.ok(f'{times}: it {what}', abs(l[-1][0] - end[0]) < 5 and abs(l[-1][1] - end[1]) < 3, l)
             for k, name in enumerate(('where it is', 'how bright it is behind it')):
                 v = [x[k] for x, y in zip(l, [(None, None), *l]) if x[k] != y[k]]; d.ok(f'{times}: it {what}, {name}', v in (sorted(v), sorted(v)[::-1]) and (len(v) > 7 if times else len(v) == 2), v)
@@ -1008,7 +1040,7 @@ def decoder():
     """core/examples/avc.rs, which makes pictures of a stream"""
     if not getattr(decoder, 'at', None): subprocess.run(['cargo', 'build', '--profile', 'quick', '-q', '-p', 'tinydroid-core', '--example', 'avc'], cwd=HERE, check=True, capture_output=True); decoder.at = f'{HERE}/target/quick/examples/avc'
     return decoder.at
-PARTS = (quiet, roomy, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, home, bar, windows, film, record, network, wifi, streams, tools)
+PARTS = (quiet, roomy, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, home, bar, below, windows, film, record, network, wifi, streams, tools)
 def helper():
     """tests/beside, as people get it"""
     o, src = f'{HERE}/target/beside.apk', f'{HERE}/tests/beside'

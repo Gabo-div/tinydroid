@@ -76,6 +76,7 @@ public final class Share extends Activity {
         super.onCreate(b);
         what = getIntent().getParcelableExtra(Intent.EXTRA_INTENT);
         if (what == null) { finish(); return; }
+        Browse.clear(this);
         FrameLayout f = new FrameLayout(this);
         f.setBackgroundColor(0x66000000);
         f.setOnClickListener(v -> finish());
@@ -101,7 +102,7 @@ public final class Share extends Activity {
         if (t != null) row(tr("Copy text"), null, null, "txt", () -> { getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("", t)); Store.toast(tr("Text copied")); finish(); });
         s.addView(sheet);
         FrameLayout.LayoutParams p = new FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM);
-        p.setMargins(dp(8), dp(60), dp(8), dp(8));
+        p.setMargins(dp(8), dp(60), dp(8), dp(8) + Wm.footHeight());
         f.addView(s, p);
         setContentView(f);
     }

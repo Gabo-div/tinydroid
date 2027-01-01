@@ -215,6 +215,33 @@ Language and time
 Language, region, time zone and clock. Until you choose something, they are the same as on this computer.
 语言、地区、时区和时间格式默认与电脑一致。
 
+Keyboard on the screen
+屏幕键盘
+
+It comes when you tap a text field, as on a phone. You can still type with the keyboard of this computer.
+点按文本框时会出现，和手机上一样。仍可使用这台电脑的键盘输入。
+
+Bar at the bottom
+底部横条
+
+Swipes
+滑动手势
+
+Three buttons
+三个按钮
+
+No bar
+无横条
+
+Swipe up from the bar to go to the home screen, and in from the left or right edge to go back.
+从横条向上滑动可返回主屏幕，从左侧或右侧边缘向内滑动可返回上一页。
+
+Back, Home and the square, which goes to the home screen, too.
+返回、主屏幕和方形按钮，方形按钮同样返回主屏幕。
+
+Apps have the whole height.
+应用可使用整个屏幕高度。
+
 Status bar
 状态栏
 

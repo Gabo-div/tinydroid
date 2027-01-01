@@ -401,11 +401,15 @@ pub fn register(n: &mut Nats) {
     n.n("hours", |vm, a| { super::sysui::hours(vm, a.i(0), a.z(1)); Ok(0) });
     n.n("pulse", |vm, a| { vm.ext.fw.pulse.set(a.u(0), a.z(3)); let (meter, bare) = (a.z(1), !a.z(2)); let u = &mut vm.ext.fw.ui; if (u.meter, u.bare) != (meter, bare) { (u.meter, u.bare) = (meter, bare); super::sysui::damage_bar(vm); } vm.ext.fw.ui.at = 0; Ok(0) });
     n.n("stats", |vm, _| { let v = [vm.insns as i64, vm.ext.fw.frames as i64, vm.ext.fw.draw_ops as i64]; Ok(vm.arr_longs(&v) as u64) });
+    n.n("button", |vm, a| Ok(super::sysui::button_at(vm, a.f(0), a.f(1)) as u64));
     n.n("host", |vm, a| {
         let s = vm.str_get(a.r(0));
         let (k, v) = s.split_once(' ').unwrap_or((&s, ""));
         match k {
             "bar" => { let b = v.parse().unwrap_or(1); if vm.ext.fw.ui.bar != b { vm.ext.fw.ui.bar = b; vm.ext.fw.ui.at = 0; super::sysui::damage_bar(vm); } }
+            "foot" => super::sysui::foot(vm, v),
+            "edge" => super::sysui::edge(vm, v),
+            "way" => super::res::WAY.store(v.parse().unwrap_or(2), std::sync::atomic::Ordering::Relaxed),
             "notes" => { vm.ext.fw.ui.notes = v.parse().unwrap_or(0); super::sysui::damage_bar(vm); }
             "toast" => { let (ms, t) = v.split_once(' ').unwrap_or(("2000", v)); let ms = ms.parse().unwrap_or(2000); let t = t.to_string(); super::sysui::toast(vm, &t, ms); }
             "home" | "open" => { vm.ext.fw.next.get_or_insert_with(|| v.into()); vm.ext.fw.cmds.push(s.clone()); }

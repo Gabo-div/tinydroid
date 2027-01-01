@@ -22,7 +22,7 @@ public class Settings extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        Browse.page(this, Color.WHITE);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
@@ -71,6 +71,12 @@ public class Settings extends Activity {
         section(l, tr("Device"));
         row(l, tr("Wi-Fi"), tr("Turn this off to see what apps do without a network."), false, Prefs::wifi, () -> Prefs.wifi(!Prefs.wifi()));
         row(l, tr("Language and time"), tr("Language, region, time zone and clock. Until you choose something, they are the same as on this computer."), false, null, () -> startActivity(new android.content.Intent().setClassName("android", "tinydroid.Place")));
+        if (!getPackageManager().hasSystemFeature(android.content.pm.PackageManager.FEATURE_LEANBACK)) {
+            row(l, tr("Keyboard on the screen"), tr("It comes when you tap a text field, as on a phone. You can still type with the keyboard of this computer."), false, Prefs::board, () -> Prefs.board(!Prefs.board()));
+            section(l, tr("Bar at the bottom"));
+            String[] bar = { tr("Swipes"), tr("Three buttons"), tr("No bar") }, does = { tr("Swipe up from the bar to go to the home screen, and in from the left or right edge to go back."), tr("Back, Home and the square, which goes to the home screen, too."), tr("Apps have the whole height.") };
+            for (int i = 0; i < Prefs.WAYS.length; i++) { int n = Prefs.WAYS[i]; row(l, bar[i], does[i], true, () -> Prefs.way() == n, () -> Prefs.way(n)); }
+        }
         section(l, tr("Status bar"));
         row(l, tr("Show FPS"), tr("How many frames were really shown in the last second."), false, Prefs::meter, () -> Prefs.meter(!Prefs.meter()));
         row(l, tr("Show RAM"), tr("How much RAM the app uses at the moment."), false, Prefs::ram, () -> Prefs.ram(!Prefs.ram()));

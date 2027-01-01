@@ -1,4 +1,4 @@
-//! System UI without a process: the status bar, toasts and the application
+//! System UI without a process: the status bar, the bar at the bottom, toasts and the application
 //! error card are drawn by the compositor itself, on top of all windows.
 use crate::gfx::canvas::*;
 use crate::gfx::geom::*;
@@ -7,8 +7,42 @@ use crate::vm::*;
 use std::rc::Rc;
 
 #[derive(Default)]
-pub struct Ui { pub bar: u8, pub text: (String, String), pub toast: Option<(String, u64)>, pub at: u64, /* say how many pictures there were in the last second */ pub meter: bool, /* and nothing about memory */ pub bare: bool, /* what it says about that */ ram: [u64; 3], /* notifications */ pub notes: u32, /* the clock has twelve hours */ pub noon: bool, /* it begins on the right */ pub back: bool, seen: (u32, u64) }
+pub struct Ui { pub bar: u8, foot: Foot, edge: Option<Edge>, pub text: (String, String), pub toast: Option<(String, u64)>, pub at: u64, /* say how many pictures there were in the last second */ pub meter: bool, /* and nothing about memory */ pub bare: bool, /* what it says about that */ ram: [u64; 3], /* notifications */ pub notes: u32, /* the clock has twelve hours */ pub noon: bool, /* it begins on the right */ pub back: bool, seen: (u32, u64) }
 pub fn bar_h(vm: &Vm) -> i32 { 24 * vm.ext.fw.screen.dpi / 160 }
+
+/// The bar at the bottom, as the system services want it (tinydroid/Wm.bars)
+#[derive(Default, Clone, Copy, PartialEq)]
+struct Foot { /* 0 none, 1 a handle, 2 buttons */ kind: u8, dark: bool, /* the keyboard is there: Back closes it */ down: bool, /* the button that a finger is on, 0: none */ held: u8 }
+/// Somebody swipes in from a side to go back: from the right, at this height, so far. Whoever lets go now goes back, or not.
+#[derive(Clone, Copy, PartialEq)]
+struct Edge { right: bool, y: f32, far: f32, back: bool }
+fn number<T: std::str::FromStr + Default>(s: &str, i: usize) -> T { s.split(' ').nth(i).and_then(|x| x.parse().ok()).unwrap_or_default() }
+/// The handle, and what it needs to be seen on anything
+fn handle(w: i32, h: i32, dpi: i32) -> Rect { let d = dpi as f32 / 160.; Rect::new(w as f32 / 2. - 36. * d, h as f32 - 8. * d, w as f32 / 2. + 36. * d, h as f32 - 6. * d) }
+/// Where the row of buttons begins and how wide each is: a third of a phone, and side by side in the middle of a wide screen
+fn row(w: i32, dpi: i32) -> (f32, f32) { let one = (w as f32 / 3.).min(120. * dpi as f32 / 160.); (w as f32 / 2. - 1.5 * one, one) }
+/// What a finger is on in a bar with buttons: 1 Back, 2 Home, 3 the square, 0 nothing. `back`: one begins to read on the right.
+fn button(w: i32, h: i32, dpi: i32, back: bool, x: f32, y: f32) -> u8 {
+    let (l, one) = row(w, dpi);
+    if y < h as f32 - 48. * dpi as f32 / 160. || x < l || x >= l + 3. * one { return 0; }
+    let i = (((x - l) / one) as u8).min(2);
+    if back { 3 - i } else { i + 1 }
+}
+pub fn button_at(vm: &Vm, x: f32, y: f32) -> u8 { let s = &vm.ext.fw.screen; button(s.w, s.h, s.dpi, vm.ext.fw.ui.back, x, y) }
+fn foot_at(s: &super::view::Screen, kind: u8) -> IRect { match kind { 0 => IRect::new(0, 0, 0, 0), 1 => IRect::of(&handle(s.w, s.h, s.dpi).grow(2.)), _ => IRect::new(0, s.h - 48 * s.dpi / 160 - 1, s.w, s.h) } }
+/// "kind dark down held"
+pub fn foot(vm: &mut Vm, s: &str) {
+    let k = Foot { kind: number(s, 0), dark: number::<u8>(s, 1) != 0, down: number::<u8>(s, 2) != 0, held: number(s, 3) };
+    let was = std::mem::replace(&mut vm.ext.fw.ui.foot, k);
+    if was != k { let s = &mut vm.ext.fw.screen; s.damage = s.damage.union(&foot_at(s, was.kind)).union(&foot_at(s, k.kind)); super::view::rt_schedule(vm); }
+}
+fn edge_at(s: &super::view::Screen, e: &Edge) -> IRect { let (d, y) = (s.dpi as f32 / 160., e.y); let w = 54. * d; let x = if e.right { s.w as f32 - w } else { 0. }; IRect::of(&Rect::new(x, y - 22. * d, x + w, y + 22. * d)) }
+/// "right y far back", or nothing: the finger is gone
+pub fn edge(vm: &mut Vm, s: &str) {
+    let e = (!s.is_empty()).then(|| Edge { right: number::<u8>(s, 0) != 0, y: number(s, 1), far: number(s, 2), back: number::<u8>(s, 3) != 0 });
+    let was = std::mem::replace(&mut vm.ext.fw.ui.edge, e);
+    if was != e { let s = &mut vm.ext.fw.screen; for e in was.iter().chain(&e) { s.damage = s.damage.union(&edge_at(s, e)); } super::view::rt_schedule(vm); }
+}
 
 /// Refresh clock and memory readout; damages the bar when the text changed.
 pub fn tick(vm: &mut Vm) {
@@ -64,6 +98,8 @@ pub fn places(vm: &Vm) -> Vec<IRect> {
     let (u, s) = (&vm.ext.fw.ui, &vm.ext.fw.screen);
     let mut v = vec![];
     if u.bar != 0 || u.meter { v.push(IRect::new(0, 0, s.w, bar_h(vm))); }
+    if u.foot.kind != 0 { v.push(foot_at(s, u.foot.kind)); }
+    if let Some(e) = &u.edge { v.push(edge_at(s, e)); }
     if u.toast.is_some() { v.push(room(s)); }
     v
 }
@@ -105,6 +141,48 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
             r.text(&run, if back { cx + 14. * d } else { cx - 14. * d - run.width }, base - 0.6 * d, &p2);
         }
     }
+    let (foot, back) = (vm.ext.fw.ui.foot, vm.ext.fw.ui.back);
+    let s = &vm.ext.fw.screen;
+    if foot.kind != 0 && !dmg.sect(&foot_at(s, foot.kind)).empty() {
+        if foot.kind == 1 {
+            let b = handle(s.w, s.h, s.dpi);
+            let (rim, c) = if foot.dark { (0x40ff_ffff, 0xcc00_0000) } else { (0x4000_0000, 0xf0ff_ffff) };
+            for (b, color) in [(b.grow(1.), rim), (b, c)] { let mut o = Path::default(); o.rrect(&b, &[(b.h() / 2., b.h() / 2.); 4], true); r.path(&o, &Paint { color, flags: F_AA, ..Default::default() }); }
+        } else {
+            let ((l, one), cy) = (row(s.w, s.dpi), s.h as f32 - 24. * d);
+            let c = if foot.dark { 0xb300_0000 } else { 0xf0ff_ffff };
+            for i in 1..=3u8 {
+                let cx = l + one * if back { 3.5 - i as f32 } else { i as f32 - 0.5 };
+                if foot.held == i { let mut o = Path::default(); o.rrect(&Rect::new(cx - 30. * d, cy - 18. * d, cx + 30. * d, cy + 18. * d), &[(18. * d, 18. * d); 4], true); r.path(&o, &Paint { color: c & 0xff_ffff | 0x3000_0000, flags: F_AA, ..Default::default() }); }
+                let mut o = Path::default();
+                match i {
+                    // it points to where one comes from, or down to where the keyboard goes
+                    1 => for (n, (x, y)) in [(-8f32, 0f32), (5., -7.5), (5., 7.5)].into_iter().enumerate() {
+                        let (x, y) = if foot.down { (y, -x) } else if back { (-x, y) } else { (x, y) };
+                        if n == 0 { o.move_to(cx + x * d, cy + y * d); } else { o.line_to(cx + x * d, cy + y * d); }
+                    },
+                    2 => o.oval(&Rect::new(cx - 7. * d, cy - 7. * d, cx + 7. * d, cy + 7. * d), true),
+                    _ => o.rrect(&Rect::new(cx - 6.5 * d, cy - 6.5 * d, cx + 6.5 * d, cy + 6.5 * d), &[(1.5 * d, 1.5 * d); 4], true),
+                }
+                if i == 1 { o.close(); }
+                let line = Paint { color: c, flags: F_AA, style: 1, width: 2. * d, cap: 1, join: 1, ..Default::default() };
+                // as on a phone they have a shadow, for a page that is light there and does not say so
+                if !foot.dark { r.path(&o, &Paint { color: 0x4000_0000, width: 3.5 * d, ..line.clone() }); }
+                r.path(&o, &line);
+            }
+        }
+    }
+    if let Some(e) = vm.ext.fw.ui.edge.filter(|e| !dmg.sect(&edge_at(&vm.ext.fw.screen, e)).empty()) {
+        // it comes out of the side with the finger, and then follows only a little
+        let (far, side) = (e.far / d, if e.right { -1. } else { 1. });
+        let cx = if e.right { w } else { 0. } + side * d * ((far / 32.).min(1.) * 44. - 20. + ((far - 32.).max(0.) * 0.05).min(8.));
+        let (mut o, mut p) = (Path::default(), Path::default());
+        o.oval(&Rect::new(cx - 18. * d, e.y - 18. * d, cx + 18. * d, e.y + 18. * d), true);
+        r.path(&o, &Paint { color: 0xe620_2124, flags: F_AA, ..Default::default() });
+        r.path(&o, &Paint { color: 0x40ff_ffff, flags: F_AA, style: 1, width: d, ..Default::default() });
+        p.move_to(cx + side * 3. * d, e.y - 6. * d); p.line_to(cx - side * 3. * d, e.y); p.line_to(cx + side * 3. * d, e.y + 6. * d);
+        r.path(&p, &Paint { color: if e.back { 0xffff_ffff } else { 0x70ff_ffff }, flags: F_AA, style: 1, width: 2.5 * d, cap: 1, join: 1, ..Default::default() });
+    }
     // a game has the whole screen: how many pictures there are stands in a corner of it
     if vm.ext.fw.ui.bar == 0 && vm.ext.fw.ui.meter && dmg.t < h {
         let p = Paint { color: 0xffff_ffff, flags: F_AA, size: 12. * d, ..Default::default() };
@@ -140,7 +218,29 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
 
 #[cfg(test)]
 mod tests {
-    use super::{figures, steady, FILES, OWN};
+    use super::{button, figures, handle, steady, FILES, OWN};
+    #[test]
+    fn the_handle_lies_inside_the_bar() {
+        for (w, h, dpi) in [(1080, 2400, 420), (540, 960, 240), (960, 540, 240), (320, 480, 160)] {
+            let (r, bar) = (handle(w, h, dpi), h as f32 - 16. * dpi as f32 / 160.);
+            assert!(r.t - 1. > bar && r.b + 1. < h as f32 && r.h() >= 2. && r.l > 0. && (r.l + r.r - w as f32).abs() < 0.01, "{w}x{h}: {r:?}");
+        }
+    }
+    #[test]
+    fn each_button_has_its_part_of_the_bar() {
+        for (w, h, dpi) in [(720, 1280, 320), (1080, 2400, 420), (540, 960, 240), (960, 540, 240), (320, 480, 160)] {
+            let (dp, y) = (dpi as f32 / 160., h as f32 - 24. * dpi as f32 / 160.);
+            for back in [false, true] {
+                let mut row: Vec<(u8, i32)> = vec![];
+                for x in 0..w { let b = button(w, h, dpi, back, x as f32 + 0.5, y); match row.last_mut() { Some(l) if l.0 == b => l.1 += 1, _ => row.push((b, 1)) } }
+                row.retain(|b| b.0 != 0);
+                // Back is where one begins to read
+                assert_eq!(row.iter().map(|b| b.0).collect::<Vec<_>>(), if back { [3, 2, 1] } else { [1, 2, 3] }, "{w}x{h}");
+                assert!(row.iter().all(|b| b.1 as f32 >= 80. * dp && b.1 as f32 <= 121. * dp), "{w}x{h}: {row:?}");
+                assert_eq!((button(w, h, dpi, back, w as f32 / 2., y), button(w, h, dpi, back, w as f32 / 2., h as f32 - 49. * dp)), (2, 0));
+            }
+        }
+    }
     #[test]
     fn what_stands_beside_the_clock() {
         assert_eq!(figures(None, Some((39_000, 0, 0))), "38 MB");

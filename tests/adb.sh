@@ -173,7 +173,7 @@ is "appops stay" "CAMERA: ignore Reset all modes for: user 0, package com.tanana
 for x in suite outside; do [ -f target/$x.apk ] && [ -z "$(find tests/$x tests/apk.sh -newer target/$x.apk -type f)" ] || bash tests/apk.sh tests/$x target/$x.apk > /dev/null; a install target/$x.apk > /dev/null; done
 is "pm list instrumentation" "instrumentation:id.tinydroid.outside/id.tinydroid.outside.Outside (target=id.tinydroid.suite) instrumentation:id.tinydroid.suite/id.tinydroid.suite.Instrument (target=id.tinydroid.suite)" bash -c "$ADB -s localhost:$P shell pm list instrumentation | sort | xargs -d '\n'"
 like "am instrument of what is not there" "INSTRUMENTATION_FAILED: id.tinydroid.suite/id.tinydroid.suite.Nothing" a shell am instrument -w id.tinydroid.suite/.Nothing
-LINES_=40 like "am instrument: fingers, keys, eyes, a shell" "^6 ok, 0 failed" a shell am instrument -w -e word "'one two'" id.tinydroid.suite/.Instrument
+LINES_=40 like "am instrument: fingers, keys, eyes, a shell" "^9 ok, 0 failed" a shell am instrument -w -e word "'one two'" id.tinydroid.suite/.Instrument
 like "am instrument: tests in an app of their own" "^INSTRUMENTATION_RESULT: results=id.tinydroid.outside looks at id.tinydroid.suite.Instrument.Screen of id.tinydroid.suite, own class true, own archive true, archives apart true" a shell am instrument -w -r id.tinydroid.outside
 opened id.tinydroid.home
 is "home after the tests" "4321" a shell pidof id.tinydroid.home

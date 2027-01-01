@@ -37,7 +37,10 @@ public class Home extends Activity {
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
+        Browse.page(this, Color.WHITE);
+        // the clouds and the apps go on behind the bar at the bottom, and the last row can be pushed up above it
+        Browse.through(this);
+        View d = getWindow().getDecorView(); d.setSystemUiVisibility(d.getSystemUiVisibility() | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION);
         LinearLayout root = new LinearLayout(this);
         // a device that lies has the clock beside the apps and not above them
         boolean lies = getResources().getConfiguration().orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
@@ -77,6 +80,7 @@ public class Home extends Activity {
         LinearLayout.LayoutParams gl = new LinearLayout.LayoutParams(-1, dp(8)); gl.setMargins(dp(12), dp(10), dp(12), dp(10));
         sheet.addView(gauge, gl);
         grid = new Grid(this);
+        grid.setOnApplyWindowInsetsListener((v, i) -> { v.setPadding(0, 0, 0, i.getStableInsetBottom()); return i; });
         sheet.addView(grid, new LinearLayout.LayoutParams(-1, 0, 1));
         root.addView(sheet, lies ? new LinearLayout.LayoutParams(0, -1, 1) : new LinearLayout.LayoutParams(-1, 0, 1));
         setContentView(root);
@@ -170,7 +174,7 @@ public class Home extends Activity {
     class Grid extends ScrollView {
         final Cells c;
         // (the focus is for what is in it)
-        Grid(Context x) { super(x); setFocusable(false); setVerticalScrollBarEnabled(false); c = new Cells(x); addView(c, new FrameLayout.LayoutParams(-1, -2)); }
+        Grid(Context x) { super(x); setFocusable(false); setVerticalScrollBarEnabled(false); setClipToPadding(false); c = new Cells(x); addView(c, new FrameLayout.LayoutParams(-1, -2)); }
         void fill() { c.find(); c.requestLayout(); c.invalidate(); c.told(); }
     }
     class Cells extends View {

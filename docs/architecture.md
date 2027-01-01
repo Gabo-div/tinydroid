@@ -15,7 +15,7 @@ This document explains the ideas and says in which files they are. [Building](bu
 | `core/src/dj/` | translator from DEX to x86-64 |
 | `core/src/a64/` | ARM64: interpreter, translator (`jit/`), system calls (`proc.rs`), functions of libc in Rust (`hle.rs`), `malloc` (`blocks.rs`), JNI |
 | `core/src/hands.rs` | more processor cores for native code |
-| `core/src/fw/` | native side of the framework: `view.rs` screen, `lab.rs` films of it, `pulse.rs` time of the frames, `input.rs`, `text.rs`, `res.rs`, `audio.rs`, `os.rs` |
+| `core/src/fw/` | native side of the framework: `view.rs` screen, `sysui.rs` the bars on it, `soft.rs` the keyboard, `lab.rs` films of it, `pulse.rs` time of the frames, `input.rs`, `text.rs`, `res.rs`, `audio.rs`, `os.rs` |
 | `core/src/gfx/` | 2D drawing, fonts, picture files |
 | `core/src/gl/` | OpenGL ES: a renderer of our own, and `host.rs` for the graphics card |
 | `core/src/h264/`, `h265/`, `sound/` | decoders for video and sound |
@@ -331,6 +331,14 @@ When several activities take an intent equally well, `Pm.resolveIntent` answers 
 - Permissions are asked for once for each group (`Ask.java`). After two refusals nobody asks again; the page of the app in the settings changes them. What is granted is in `data/system/grants`. The camera and the telephone do not exist, so these are refused without a question.
 - The app runs in the same process as the services. Permissions are checked by the providers (`Table.need`); they do not protect files against an app that opens their path itself. Tinydroid is not a sandbox for malware. See "What an app can reach".
 
+### The keyboard and the bar at the bottom
+
+- `core/src/fw/soft.rs` knows the keys: which ones a field gets, which one a finger means, how they look. `Soft.java` knows when the keyboard is there, and gives what is typed to the field, as `input text` does.
+- It is a surface above the window that it writes into and below questions that come later. As on Android 11, that window has the surface in hand (`InsetsSourceControl`): it lets it slide in and out, and says when it is to be seen (`Soft.heard`). So a `WindowInsetsAnimation` or a list that pushes the keyboard away works as on a phone, and the framework moves the forms (`adjustResize`, `adjustPan`).
+- The bar is painted by the compositor, like the status bar (`fw/sysui.rs`), and so are its buttons and the arrow for Back. It has no window. Apps get its height and the edges where swipes begin as insets (`Wm.insets`). Some read resources of the framework instead, which Android changes with an overlay for each kind of bar: `bottom` in `res.rs` does the same.
+- `Edge.java` decides what a finger at an edge means. A swipe is taken from the window that got its beginning once it is clear, and goes home or back when the finger lets go. Fingers of the machine (`Wm.input`) and those of tools (`Wm.pass`) have one `Edge` each.
+- Both follow settings that Android has already: `show_ime_with_hard_keyboard` (`Boot.board`) and `navigation_mode` (`Boot.way`), which has -1 here for no bar.
+
 ### Notifications, printing, the start of an app
 
 - `Notes.java` keeps the channels of an app for good, and its notifications while it runs: a dot beside the clock, and a list when somebody pulls at the status bar (`Shade.java`). A service in the foreground runs as long as its app does.
@@ -382,7 +390,7 @@ The protocol of adb, the shell and its hundred or so commands are in `core/src/a
 
 A helper that looks at the app from outside (`am instrument` for a package with nothing to show) runs in a realm. It ends with the process, unless it listens at a port that somebody has called over adb (`exec::called`), or has taken the place of one that did (`Realm.heir`). Then the command that has brought it goes on in the next process, and a call that comes before it listens there waits (`p:` in `Adb::keep`). Before the process is replaced it is heard until it rests (`exec::works`), because its first bytes need not be its answer. One that is asked for while an app makes way for the next begins beside the next (`NEXT` in `Cx::hear`). Whoever stops one hears so when nothing is left of it (`Realm.stop`), its keyboard included. Broadcasts and services that name its package go to its realm (`Realm.helper`), and so does what the app says about the field that somebody writes into, once the keyboard of the helper is chosen (`Misc.Ime.choose`).
 
-There is no keyboard on the screen, only a note of whether a phone would have one there now (`Misc.Ime.up`), by the rules that Android has for windows and fields. Keys from adb and from tests ask it first, so that Back closes it (`Wm.board`). Those of whoever sits at the window do not.
+Whether a phone would have its keyboard on the screen now is a note (`Misc.Ime.up`), by the rules that Android has for windows and fields. Keys from adb and from tests ask it first, so that Back closes it (`Wm.board`). Those of whoever sits at the window do so only while the keyboard can be seen.
 
 What a script lets go on beside itself (`&`) is a job with a number of its own (`exec::beside`). `/proc`, `ps` and `kill` know it, and an app does not. `screenrecord` is always one, also while somebody waits for it.
 

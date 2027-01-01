@@ -303,6 +303,21 @@ impl Apk {
 #[derive(Clone)]
 pub struct BagItem { pub key: u32, pub val: Value, pub style: u32, pub cookie: i32 }
 pub struct Bag { pub flags: u32, pub items: Vec<BagItem> }
+/// How one gets around, by Android's numbers for it: 0 with buttons, 2 with swipes; below 0 there is no bar at the bottom. All apps of a device have the same.
+pub static WAY: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(2);
+/// The framework's own table is for a phone with buttons that lie outside the screen or in a bar as high as this one. Android has other tables for other bars and puts them above it.
+/// Apps look there, too, because no other word for how high the bar is has been in all versions.
+fn bottom(way: i32, v: Value, is: impl Fn(&str) -> bool) -> Value {
+    const NO: u32 = 0; const YES: u32 = !0; const DP48: u32 = 0x3001; const DP16: u32 = 0x1001; const DP0: u32 = 1;
+    let data = match (v.ty, v.data) {
+        (5, DP48) if way != 0 && (is("navigation_bar_height") || is("navigation_bar_height_landscape") || is("navigation_bar_width")) => if way == 2 { DP16 } else { DP0 },
+        (16, 0) if way == 2 && is("config_navBarInteractionMode") => 2,
+        (18, NO) if way >= 0 && is("config_showNavigationBar") => YES,
+        (18, YES) if way == 2 && is("config_navBarNeedsScrim") => NO,
+        _ => v.data,
+    };
+    Value { ty: v.ty, data }
+}
 /// Bags with more entries than this are not kept, except for the last one.
 const LARGE: usize = 96;
 
@@ -380,7 +395,8 @@ impl Assets {
         if fl & 8 != 0 { let v = self.val(f.cookie, f.pkg, (fl >> 8) as u8, rd32(d, f.entry + 4)); return Some((v, f)); }
         if fl & 1 != 0 { return Some((Value { ty: T_REF, data: id }, f)); }
         let o = f.entry + rd16(d, f.entry) as usize;
-        Some((self.val(f.cookie, f.pkg, rd8(d, o + 3), rd32(d, o + 4)), f))
+        let v = self.val(f.cookie, f.pkg, rd8(d, o + 3), rd32(d, o + 4));
+        Some((if id >> 24 == 1 { bottom(WAY.load(std::sync::atomic::Ordering::Relaxed), v, |s| self.apks[f.cookie as usize].pkgs[f.pkg].keys.eq(rd32(d, f.entry + 4), s)) } else { v }, f))
     }
     /// Follow references. Returns the cookie of the final value.
     pub fn resolve(&mut self, mut cookie: i32, v: &mut Value, density: &mut u16, flags: &mut u32, last: &mut u32) -> i32 {
@@ -602,6 +618,20 @@ impl Parser {
 mod tests {
     use super::Config;
     fn c(l: &[u8; 2], country: &[u8; 2], script: &[u8; 4]) -> Config { Config { lang: *l, country: *country, script: *script, ..Default::default() } }
+    #[test]
+    fn what_the_framework_says_of_the_bar() {
+        use super::{bottom, Value};
+        let v = |ty, data| Value { ty, data };
+        let (dp48, no, yes) = (v(5, 0x3001), v(18, 0), v(18, 0xffff_ffff));
+        let of = |way, was: Value, name: &str| bottom(way, was, |s| s == name);
+        for n in ["navigation_bar_height", "navigation_bar_height_landscape", "navigation_bar_width"] { assert!(of(0, dp48, n) == dp48 && of(2, dp48, n) == v(5, 0x1001) && of(-1, dp48, n) == v(5, 1)); }
+        assert!(of(0, v(16, 0), "config_navBarInteractionMode") == v(16, 0) && of(2, v(16, 0), "config_navBarInteractionMode") == v(16, 2));
+        assert!(of(0, no, "config_showNavigationBar") == yes && of(2, no, "config_showNavigationBar") == yes && of(-1, no, "config_showNavigationBar") == no);
+        // only buttons need something behind them on a page that is seen through the bar
+        assert!(of(0, yes, "config_navBarNeedsScrim") == yes && of(2, yes, "config_navBarNeedsScrim") == no);
+        // what else is as large or as small has nothing to do with it
+        for way in [-1, 0, 2] { for x in [dp48, no, yes, v(16, 0)] { assert!(of(way, x, "") == x); } }
+    }
     #[test]
     fn scripts() {
         let no = b"\0\0"; let any = b"\0\0\0\0";

@@ -10,6 +10,7 @@ import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.*;
 import java.io.*;
 import java.util.*;
+import java.util.concurrent.Callable;
 
 /**
  * The app as its own tests see it: they start in the place of its first screen (`am instrument`), and have fingers, a keyboard, eyes and a shell.
@@ -33,6 +34,18 @@ public class Instrument extends Instrumentation {
     public static class Empty extends Activity {
         static volatile boolean ready;
         @Override protected void onCreate(Bundle s) { super.onCreate(s); View v = new View(this); v.setBackgroundColor(0xff00aa55); setContentView(v); getWindow().setBackgroundDrawable(null); v.getViewTreeObserver().addOnPreDrawListener(() -> ready); }
+    }
+    /** As React Native makes it: it lies behind the bars, stays the same when the screen becomes another one, and asks what covers it. */
+    public static class Behind extends Activity {
+        View v; int backs; volatile WindowInsets told; final StringBuffer touched = new StringBuffer();
+        @Override protected void onCreate(Bundle s) {
+            super.onCreate(s); getWindow().setDecorFitsSystemWindows(false); getWindow().setNavigationBarColor(0);
+            v = new View(this) { @Override public boolean onTouchEvent(MotionEvent e) { touched.append(e.getActionMasked()); return true; } };
+            v.setOnApplyWindowInsetsListener((x, i) -> told = i); v.setBackgroundColor(0xff2060c0); setContentView(v);
+        }
+        @Override public void onBackPressed() { backs++; }
+        int dp(int n) { return Math.round(n * getResources().getDisplayMetrics().density); }
+        int own(String name, String type) { return getResources().getIdentifier(name, type, "android"); }
     }
     interface T { void run() throws Exception; }
     int bad, good;
@@ -76,20 +89,65 @@ public class Instrument extends Instrumentation {
             a.field.getLocationOnScreen(at); Bitmap b = u.takeScreenshot(); eq(b.getPixel(at[0] + 9, at[1] + 9), 0xff2060c0);
         });
         test("what a slow activity shows first", () -> {
-            Empty.ready = false; UiAutomation u = getUiAutomation(); Activity[] a = { null }; ActivityMonitor m = addMonitor(Empty.class.getName(), null, false);
+            Empty.ready = false; UiAutomation u = getUiAutomation(); int bar = l[0].getWindow().getDecorView().getRootWindowInsets().getInsets(WindowInsets.Type.navigationBars()).bottom; Activity[] a = { null }; ActivityMonitor m = addMonitor(Empty.class.getName(), null, false);
             l[0].startActivity(new Intent(l[0], Empty.class)); a[0] = waitForMonitorWithTimeout(m, 5000);
             // the background of the theme that its manifest names is there, whatever the activity has done with its window since
-            Bitmap b = null; for (int i = 0; i < 60 && (b == null || b.getPixel(20, b.getHeight() - 20) != 0xff336699); i++) { SystemClock.sleep(50); b = u.takeScreenshot(); }
-            eq(Integer.toHexString(b.getPixel(20, b.getHeight() - 20)), "ff336699"); eq(Integer.toHexString(b.getPixel(b.getWidth() / 2, b.getHeight() / 2)), "ffcc3300");
+            Bitmap b = null; for (int i = 0; i < 60 && (b == null || b.getPixel(20, b.getHeight() - bar - 20) != 0xff336699); i++) { SystemClock.sleep(50); b = u.takeScreenshot(); }
+            eq(Integer.toHexString(b.getPixel(20, b.getHeight() - bar - 20)), "ff336699"); eq(Integer.toHexString(b.getPixel(b.getWidth() / 2, b.getHeight() / 2)), "ffcc3300");
             Empty.ready = true; runOnMainSync(() -> a[0].getWindow().getDecorView().invalidate());
-            for (int i = 0; i < 60 && b.getPixel(20, b.getHeight() - 20) != 0xff00aa55; i++) { SystemClock.sleep(50); b = u.takeScreenshot(); }
-            eq(Integer.toHexString(b.getPixel(20, b.getHeight() - 20)), "ff00aa55"); eq(Integer.toHexString(b.getPixel(b.getWidth() / 2, b.getHeight() / 2)), "ff00aa55");
+            for (int i = 0; i < 60 && b.getPixel(20, b.getHeight() - bar - 20) != 0xff00aa55; i++) { SystemClock.sleep(50); b = u.takeScreenshot(); }
+            eq(Integer.toHexString(b.getPixel(20, b.getHeight() - bar - 20)), "ff00aa55"); eq(Integer.toHexString(b.getPixel(b.getWidth() / 2, b.getHeight() / 2)), "ff00aa55");
             runOnMainSync(() -> a[0].finish()); waitForIdleSync();
         });
         test("told to the shell", () -> {
             eq(shell("id").startsWith("uid=2000(shell)"), true); eq(shell("echo one two"), "one two"); eq(shell("settings put global test 5"), ""); eq(Settings.Global.getInt(getTargetContext().getContentResolver(), "test"), 5); eq(shell("settings get global test"), "5"); eq(shell("settings delete global test"), "Deleted 1 rows");
             eq(shell("appops set id.tinydroid.suite WRITE_SETTINGS allow"), ""); eq(Settings.System.canWrite(getTargetContext()), true); Settings.System.putInt(getTargetContext().getContentResolver(), "screen_brightness", 77); eq(shell("settings get system screen_brightness"), "77"); shell("appops set id.tinydroid.suite WRITE_SETTINGS default"); eq(Settings.System.canWrite(getTargetContext()), false);
             for (int i = 0; i < 12; i++) eq(shell("echo " + i), "" + i); eq(shell("pm path id.tinydroid.suite"), "package:" + getTargetContext().getPackageCodePath());
+        });
+        Behind[] f = { null }; String way = "settings put secure navigation_mode ";
+        test("what an app knows of the bar", () -> {
+            Behind a = f[0] = (Behind) startActivitySync(new Intent(getTargetContext(), Behind.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)); waitForIdleSync(); Point p = new Point(), q = new Point(); a.getWindowManager().getDefaultDisplay().getRealSize(p);
+            // while it runs somebody chooses three buttons, none, and what one swipes up from
+            for (int k : new int[] { 0, -1, 2 }) {
+                int bar = a.dp(k == 0 ? 48 : k == 2 ? 16 : 0); shell(way + k); Fingers.until(() -> a.told.getInsets(WindowInsets.Type.navigationBars()).bottom == bar && a.v.getHeight() == p.y, "a bar of " + bar); waitForIdleSync(); WindowInsets i = a.v.getRootWindowInsets();
+                // this is the safe area of React Native
+                eq(i.getInsets(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.navigationBars() | WindowInsets.Type.captionBar()), Insets.of(0, a.dp(24), 0, bar)); eq(i.getStableInsetBottom(), bar);
+                eq(i.getInsets(WindowInsets.Type.tappableElement()).bottom, k == 0 ? bar : 0); eq(i.getInsets(WindowInsets.Type.mandatorySystemGestures()).bottom, k == 2 ? 2 * bar : bar);
+                Insets g = i.getInsets(WindowInsets.Type.systemGestures()); eq(g.left + " " + g.right + " " + g.bottom, k == 2 ? a.dp(24) + " " + a.dp(24) + " " + 2 * bar : "0 0 " + bar);
+                // and this is where others look
+                Rect r = new Rect(); runOnMainSync(() -> { a.v.getWindowVisibleDisplayFrame(r); a.getWindowManager().getDefaultDisplay().getSize(q); }); eq(r.bottom + " " + q.y, p.y - bar + " " + (p.y - bar)); android.content.res.Resources s = a.getResources();
+                eq(s.getDimensionPixelSize(a.own("navigation_bar_height", "dimen")), bar); eq(s.getInteger(a.own("config_navBarInteractionMode", "integer")), k == 2 ? 2 : 0); eq(s.getBoolean(a.own("config_showNavigationBar", "bool")), k >= 0); eq(s.getConfiguration().screenHeightDp, (p.y - a.dp(24) - bar) * 160 / s.getDisplayMetrics().densityDpi);
+            }
+            eq(a.isDestroyed(), false);
+        });
+        test("a finger that comes in from a side", () -> {
+            Behind a = f[0]; int w = a.v.getWidth(), y = a.v.getHeight() / 2; float u = a.getResources().getDisplayMetrics().density; Runnable anew = () -> { waitForIdleSync(); a.backs = 0; a.touched.setLength(0); };
+            anew.run(); drag(2, y, 10 * u, 0, 12); waitForIdleSync(); eq(a.backs, 1); eq(a.touched.charAt(0) + "" + a.touched.charAt(a.touched.length() - 1) + a.touched.indexOf("1"), "03-1");
+            drag(w - 2, y, -10 * u, u, 12); waitForIdleSync(); eq(a.backs, 2);
+            // not far enough, turned round, downwards, from further inside, and one that has rested first
+            anew.run(); drag(2, y, u, 0, 10); waitForIdleSync(); eq(a.backs, 0);
+            long t = SystemClock.uptimeMillis(); sendPointerSync(MotionEvent.obtain(t, t, 0, 2, y, 0)); for (int i = 1; i < 30; i++) sendPointerSync(MotionEvent.obtain(t, t + i * 8, 2, 2 + (i < 15 ? i : 30 - i) * 8 * u, y, 0)); sendPointerSync(MotionEvent.obtain(t, t + 240, 1, 2 + 8 * u, y, 0)); waitForIdleSync(); eq(a.backs, 0);
+            anew.run(); drag(2, y, 4 * u, 10 * u, 12); waitForIdleSync(); eq(a.backs, 0); eq(a.touched.toString().endsWith("21"), true);
+            anew.run(); drag(30 * u, y, 10 * u, 0, 12); waitForIdleSync(); eq(a.backs, 0); eq(a.touched.toString().endsWith("21"), true);
+            anew.run(); t = SystemClock.uptimeMillis(); sendPointerSync(MotionEvent.obtain(t, t, 0, 2, y, 0)); for (int i = 1; i < 12; i++) sendPointerSync(MotionEvent.obtain(t, t + 400 + i * 10, 2, 2 + i * 10 * u, y, 0)); sendPointerSync(MotionEvent.obtain(t, t + 520, 1, 2 + 110 * u, y, 0)); waitForIdleSync(); eq(a.backs, 0); eq(a.touched.toString().endsWith("21"), true);
+            // an app may keep a part of the side for itself, but no more than 200 dp of it: the lowest ones
+            runOnMainSync(() -> a.v.setSystemGestureExclusionRects(Arrays.asList(new Rect(0, y - a.dp(50), a.dp(40), y + a.dp(50))))); anew.run(); drag(2, y, 10 * u, 0, 12); waitForIdleSync(); eq(a.backs, 0); eq(a.touched.toString().endsWith("21"), true); drag(2, y + 60 * u, 10 * u, 0, 12); drag(w - 2, y, -10 * u, 0, 12); waitForIdleSync(); eq(a.backs, 2);
+            runOnMainSync(() -> a.v.setSystemGestureExclusionRects(Arrays.asList(new Rect(0, y - a.dp(150), a.dp(40), y + a.dp(150))))); anew.run(); drag(2, y + 100 * u, 10 * u, 0, 12); waitForIdleSync(); eq(a.backs, 0); drag(2, y - 100 * u, 10 * u, 0, 12); waitForIdleSync(); eq(a.backs, 1); runOnMainSync(() -> a.v.setSystemGestureExclusionRects(new ArrayList<>()));
+            // where the bar is hidden there is no such thing, and with buttons neither
+            runOnMainSync(() -> a.v.getWindowInsetsController().hide(WindowInsets.Type.navigationBars())); Fingers.until(() -> !a.v.getRootWindowInsets().isVisible(WindowInsets.Type.navigationBars()), "no bar"); anew.run(); drag(2, y, 10 * u, 0, 12); waitForIdleSync(); eq(a.backs, 0);
+            runOnMainSync(() -> a.v.getWindowInsetsController().show(WindowInsets.Type.navigationBars())); Fingers.until(() -> a.v.getRootWindowInsets().isVisible(WindowInsets.Type.navigationBars()), "the bar"); shell(way + 0); Fingers.until(() -> a.told.getInsets(WindowInsets.Type.navigationBars()).bottom == a.dp(48), "buttons"); anew.run(); drag(2, y, 10 * u, 0, 12); waitForIdleSync(); eq(a.backs, 0);
+        });
+        test("buttons in the bar", () -> {
+            Behind a = f[0]; float u = a.getResources().getDisplayMetrics().density, x = a.v.getWidth() / 2f - 120 * u, y = a.v.getHeight() - 24 * u; waitForIdleSync(); a.backs = 0; a.touched.setLength(0);
+            // the page behind hears nothing of it
+            drag(x, y, 0, 0, 3); waitForIdleSync(); eq(a.backs + "" + a.touched, "1");
+            // one that leaves the button has thought better of it, and one that comes from the page belongs to that
+            drag(x, y, 0, -10 * u, 6); drag(x, y, 10 * u, 0, 12); drag(x - 40 * u, y, 0, 0, 0); waitForIdleSync(); eq(a.backs + "" + a.touched, "2"); drag(x, y - 60 * u, 0, 10 * u, 6); waitForIdleSync(); eq(a.backs, 2); eq(a.touched.charAt(0) + "" + a.touched.charAt(a.touched.length() - 1), "01");
+            // they are light on something dark, until the page says that it is light there, or that it needs nothing behind them. What one swipes up from needs nothing in any case
+            int at = a.v.getHeight() - 4; Callable<String> look = () -> { Bitmap b = getUiAutomation().takeScreenshot(); int ring = b.getPixel(a.v.getWidth() / 2, Math.round(y + 7 * u)), below = b.getPixel(4, at); return (Color.luminance(ring) > Color.luminance(0xff2060c0) ? "light on " : "dark on ") + (below == 0xff2060c0 ? "the page" : Color.luminance(below) > Color.luminance(0xff2060c0) ? "light" : "dark"); };
+            eq(look.call(), "light on dark"); runOnMainSync(() -> a.v.setSystemUiVisibility(View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR)); Fingers.until(() -> look.call().equals("dark on light"), "dark buttons");
+            runOnMainSync(() -> a.getWindow().setNavigationBarContrastEnforced(false)); Fingers.until(() -> look.call().equals("dark on the page"), "the page behind them"); runOnMainSync(() -> { a.v.setSystemUiVisibility(0); a.getWindow().setNavigationBarContrastEnforced(true); }); Fingers.until(() -> look.call().equals("light on dark"), "light ones again");
+            shell(way + 2); Fingers.until(() -> look.call().endsWith("the page"), "a bar that one sees through");
         });
         Bundle b = new Bundle(); b.putString(REPORT_KEY_STREAMRESULT, "\n" + good + " ok, " + bad + " failed"); finish(Activity.RESULT_OK, b);
     }

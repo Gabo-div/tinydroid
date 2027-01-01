@@ -127,6 +127,14 @@ public final class Prefs {
     public static boolean wifi() { return Radio.on(); }
     public static void wifi(boolean on) { Radio.wifi(on); }
 
+    /** What lies on the screen as on a phone: the keyboard, and the bar at the bottom. Android has settings of its own for both. */
+    public static boolean board() { return !"0".equals(Settings.get().get("secure", "show_ime_with_hard_keyboard")); }
+    public static void board(boolean on) { Settings.get().put("secure", "show_ime_with_hard_keyboard", on ? "1" : "0"); }
+    /** How one gets around: with swipes, with buttons, or only with the window of the computer */
+    public static final int[] WAYS = { 2, 0, -1 };
+    public static int way() { return Boot.way(); }
+    public static void way(int n) { Settings.get().put("secure", "navigation_mode", "" + n); }
+
     // ---- where the device is (Place) ----
     /** Languages, the best one first, with commas between them; "": those of the computer */
     public static String languages() { return get("languages", ""); }

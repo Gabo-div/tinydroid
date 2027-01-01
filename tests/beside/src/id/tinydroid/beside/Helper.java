@@ -79,6 +79,11 @@ public final class Helper extends Instrumentation {
                 case "changes": { String[] p = w[1].split(" ", 2); return "" + (getUiAutomation().executeAndWaitForEvent(() -> getUiAutomation().executeShellCommand(p[1]), e -> e.getEventType() == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED && (e.getContentChangeTypes() & AccessibilityEvent.CONTENT_CHANGE_TYPE_SUBTREE) != 0 && p[0].contentEquals(e.getContentDescription() == null ? "" : e.getContentDescription()), 5000) != null); }
                 case "press": return "" + root().findAccessibilityNodeInfosByViewId(w[1]).get(0).performAction(AccessibilityNodeInfo.ACTION_CLICK);
                 case "tap": { String[] p = w[1].split(" "); long t = SystemClock.uptimeMillis(); boolean y = true; for (int a = 0; a < 2; a++) { MotionEvent e = MotionEvent.obtain(t, SystemClock.uptimeMillis(), a, Float.parseFloat(p[0]), Float.parseFloat(p[1]), 0); e.setSource(InputDevice.SOURCE_TOUCHSCREEN); y &= getUiAutomation().injectInputEvent(e, true); } return "" + y; }
+                case "swipe": {
+                    String[] p = w[1].split(" "); float x = Float.parseFloat(p[0]), y = Float.parseFloat(p[1]), z = Float.parseFloat(p[2]); long t = SystemClock.uptimeMillis(); boolean r = true;
+                    for (int i = 0; i < 10; i++) { MotionEvent e = MotionEvent.obtain(t, SystemClock.uptimeMillis(), i == 0 ? 0 : i == 9 ? 1 : 2, x, y + (z - y) * i / 9, 0); e.setSource(InputDevice.SOURCE_TOUCHSCREEN); r &= getUiAutomation().injectInputEvent(e, true); }
+                    return "" + r;
+                }
                 // tools often look for a moment at what a key has done before they answer
                 case "key": { String[] p = w[1].split(" "); long t = SystemClock.uptimeMillis(); boolean y = true; for (int a = 0; a < 2; a++) y &= getUiAutomation().injectInputEvent(new KeyEvent(t, SystemClock.uptimeMillis(), a, Integer.parseInt(p[0]), 0), true); if (p.length > 1) SystemClock.sleep(Integer.parseInt(p[1])); return "" + y; }
                 case "write": { AccessibilityNodeInfo f = field(root()); Bundle b = new Bundle(); b.putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, w[1]); return "" + (f.performAction(AccessibilityNodeInfo.ACTION_FOCUS) | f.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, b)); }

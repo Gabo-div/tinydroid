@@ -25,10 +25,10 @@ public class Viewer extends Activity {
         File f = new File(String.valueOf(getIntent().getStringExtra("file")));
         String t = String.valueOf(getIntent().getType());
         boolean pic = t.startsWith("image/");
-        getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN);
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(pic ? 0xff0a0f1c : Color.WHITE);
+        Browse.page(this, pic ? 0xff0a0f1c : Color.WHITE);
         LinearLayout head = new LinearLayout(this);
         head.setGravity(Gravity.CENTER_VERTICAL); head.setBackgroundColor(Browse.DEEP); head.setPaddingRelative(dp(20), dp(24), dp(8), 0);
         TextView n = new TextView(this);

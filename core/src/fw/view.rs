@@ -34,7 +34,7 @@ const HIDDEN: u32 = 4;
 const OPAQUE: u32 = 2;
 /// Nobody may take a picture of it (WindowManager.LayoutParams.FLAG_SECURE)
 const SECRET: u32 = 0x80;
-fn sf(h: i64) -> &'static SurfRc { unsafe { &*(h as usize as *const SurfRc) } }
+pub(super) fn sf(h: i64) -> &'static SurfRc { unsafe { &*(h as usize as *const SurfRc) } }
 /// The end of a Surface's handle. Java forgets the number (`mNativeObject`) only after this, and in between another thread may take it from there: a decoder
 /// that stops, for one. So the window goes at once, but until this thread comes here again, or is over, the number leads to one that is dead (its id is 0).
 fn let_go(vm: &mut Vm, h: i64) {
@@ -713,7 +713,7 @@ struct Observer { weak: u32, q: VecDeque<Vec<u64>>, lost: u64 }
 fn px(h: i64) -> &'static mut Proxy { unsafe { &mut *(h as usize as *mut Proxy) } }
 fn unref_root(p: &Proxy) { if let Some(s) = &p.surf { let mut b = s.borrow_mut(); if let Content::Root(n) = &b.c { if Rc::ptr_eq(n, &p.root) { b.past = Rc::downgrade(n); b.c = Content::None; } } } }
 
-fn native_of(vm: &Vm, o: Ref, f: &str) -> i64 { if o == 0 { 0 } else { vm.get_field(o, f) as i64 } }
+pub(super) fn native_of(vm: &Vm, o: Ref, f: &str) -> i64 { if o == 0 { 0 } else { vm.get_field(o, f) as i64 } }
 /// Push a finished buffer into a surface; for a SurfaceTexture tell its listener.
 pub fn queue(vm: &mut Vm, s: &SurfRc, b: Rc<Bmp>) { let now = vm.host.now() as i64; queue_at(vm, s, b, now) }
 /// The same with the time that its producer gave it: apps that work on videos go by that

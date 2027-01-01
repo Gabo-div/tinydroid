@@ -17,8 +17,9 @@ public abstract class Wm extends IWindowManager.Stub {
     static Wm get() { if (me == null) me = Sys.implement(Wm.class); return me; }
 
     static class Win {
-        IWindow client; Id id; WindowManager.LayoutParams a; Win parent; InputChannel in; SurfaceControl sc; final Rect frame = new Rect(); final android.graphics.Point told = new android.graphics.Point(); int reqW, reqH, vis = View.GONE, order, rank; boolean drawn; Splash splash; InsetsState wants; IBinder app; /* the display of the app that it lies on, if not on the screen */ Boards.Board on;
+        IWindow client; Id id; WindowManager.LayoutParams a; Win parent; InputChannel in; SurfaceControl sc; final Rect frame = new Rect(); final android.graphics.Point told = new android.graphics.Point(); int reqW, reqH, vis = View.GONE, order, rank; boolean drawn; Splash splash; InsetsState wants; /* parts of it that are not for swipes from the sides */ java.util.List<Rect> keeps; IBinder app; /* the display of the app that it lies on, if not on the screen */ Boards.Board on;
         boolean shown() { return sc != null && vis == View.VISIBLE && (parent == null || parent.shown()); }
+        boolean hides(int bar) { return wants != null && !wants.getSourceOrDefaultVisibility(bar); }
         int z() { return parent == null ? rank * 100 : parent.z() + sub(a.type); }
     }
     /** What a window is called by others: transitions of views ask whether two of them are in the same one. */
@@ -39,8 +40,10 @@ public abstract class Wm extends IWindowManager.Stub {
     Win focus, touch;
     Session session;
     final SurfaceSession ss = new SurfaceSession();
-    boolean barHidden;
-    int imeHeight;
+    /** The bars that are gone, at the top and at the bottom */
+    boolean barHidden, footHidden;
+    /** The window that had the focus last and may have a keyboard */
+    Win under;
 
     static int layer(int t) {
         if (t < 1000) return 2;
@@ -59,10 +62,16 @@ public abstract class Wm extends IWindowManager.Stub {
     static int sub(int t) { switch (t) { case 1001: return -2; case 1004: return -1; case 1002: return 2; case 1005: return 3; default: return 1; } }
     /** Height of the status bar; the bar itself is drawn by the compositor. */
     static int barHeight() { return 24 * Sys.display()[2] / 160; }
+    /** And of the bar at the bottom, which has a handle or buttons (Edge). 0: there is none */
+    static int footHeight() { return Boot.foot(); }
+    private int top() { return barHidden ? 0 : barHeight(); }
+    int bottom() { return footHidden ? 0 : footHeight(); }
     Rect screen() { int[] d = Sys.display(); return new Rect(0, 0, d[0], d[1]); }
     private Rect screen(Win w) { return w == null || w.on == null ? screen() : w.on.all(); }
-    void bars() { Sys.host(barHidden ? "bar 0" : "bar 1"); }
+    void bars() { Sys.host("bar " + (barHidden ? 0 : dark ? 2 : 1)); Sys.host("foot " + (bottom() == 0 ? 0 : Boot.way() == 0 ? 2 : 1) + ((Soft.seen() ? !Boot.dark() : darkFoot) ? " 1 " : " 0 ") + (Soft.seen() ? 1 : 0) + " " + Edge.held()); }
 
+    /** Something that is there as long as the bar at the bottom is */
+    private void foot(InsetsState s, int type, int l, int t, int r, int b) { InsetsSource i = s.getSource(type); i.setFrame(l, t, r, b); i.setVisible(!footHidden); }
     InsetsState insets(Win w) {
         InsetsState s = new InsetsState();
         Rect d = screen(w);
@@ -71,21 +80,24 @@ public abstract class Wm extends IWindowManager.Stub {
         InsetsSource b = s.getSource(InsetsState.ITYPE_STATUS_BAR);
         b.setFrame(0, 0, d.right, barHeight());
         b.setVisible(!barHidden);
-        InsetsSource n = s.getSource(InsetsState.ITYPE_NAVIGATION_BAR);
-        n.setFrame(0, d.bottom, d.right, d.bottom);
-        n.setVisible(true);
+        foot(s, InsetsState.ITYPE_NAVIGATION_BAR, 0, d.bottom - footHeight(), d.right, d.bottom);
+        if (Boot.way() == 2) {
+            foot(s, InsetsState.ITYPE_BOTTOM_GESTURES, 0, d.bottom - 2 * footHeight(), d.right, d.bottom);
+            foot(s, InsetsState.ITYPE_LEFT_GESTURES, 0, 0, Edge.side(), d.bottom);
+            foot(s, InsetsState.ITYPE_RIGHT_GESTURES, d.right - Edge.side(), 0, d.right, d.bottom);
+        } else if (Boot.way() == 0) for (int k : new int[] { InsetsState.ITYPE_BOTTOM_GESTURES, InsetsState.ITYPE_BOTTOM_TAPPABLE_ELEMENT }) foot(s, k, 0, d.bottom - footHeight(), d.right, d.bottom);
         InsetsSource t = s.getSource(InsetsState.ITYPE_TOP_TAPPABLE_ELEMENT);
         t.setFrame(0, 0, d.right, barHeight());
         t.setVisible(!barHidden);
-        if (imeHeight > 0) { InsetsSource i = s.getSource(InsetsState.ITYPE_IME); i.setFrame(0, d.bottom - imeHeight, d.right, d.bottom); i.setVisible(true); }
+        Soft.insets(s, w);
         return s;
     }
     void layout(Win w) {
         WindowManager.LayoutParams a = w.a;
         Rect d = screen(w), p = new Rect(d);
         int fit = w.on != null ? 0 : a.getFitInsetsTypes();
-        if ((fit & WindowInsets.Type.statusBars()) != 0 && !barHidden) p.top += barHeight();
-        if ((fit & WindowInsets.Type.ime()) != 0) p.bottom -= imeHeight;
+        if ((fit & WindowInsets.Type.statusBars()) != 0) p.top += top();
+        p.bottom -= Math.max((fit & WindowInsets.Type.navigationBars()) != 0 ? bottom() : 0, (fit & WindowInsets.Type.ime()) != 0 ? Soft.over(w) : 0);
         if (w.parent != null && (a.flags & WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN) == 0) p.set(w.parent.frame);
         int pw = p.width(), ph = p.height();
         int W = a.width == -1 ? pw : a.width == -2 ? w.reqW : a.width, H = a.height == -1 ? ph : a.height == -2 ? w.reqH : a.height;
@@ -141,8 +153,8 @@ public abstract class Wm extends IWindowManager.Stub {
     }
     /** Pages that are windows of the computer have to know when something of ours lies above them. */
     static Runnable web;
-    /** Is there a window above this one that covers a part of `r`? */
-    boolean covers(IBinder t, Rect r) { Win me = of(t); if (me == null) return false; for (Win w : wins) if (w != me && w.shown() && w.z() > me.z() && Rect.intersects(w.frame, r)) return true; return false; }
+    /** Is there a window above this one, or the keyboard, that covers a part of `r`? */
+    boolean covers(IBinder t, Rect r) { Win me = of(t); if (me == null) return false; if (Soft.covers(me, r)) return true; for (Win w : wins) if (w != me && w.shown() && w.z() > me.z() && Rect.intersects(w.frame, r)) return true; return false; }
     void restack() {
         ArrayList<Win> l = new ArrayList<>();
         for (Win w : wins) if (w.parent == null) l.add(w);
@@ -160,21 +172,29 @@ public abstract class Wm extends IWindowManager.Stub {
             dim(t);
             t.apply();
         }
+        Soft.order();
     }
 
     static final int NF = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE;
     ArrayList<Win> sorted() { ArrayList<Win> l = new ArrayList<>(wins); l.sort((x, y) -> y.z() - x.z()); return l; }
-    /** The window in front that fills the screen has the status bar in hand, and no other: it is heard when it hides it with a WindowInsetsController. The bar has no surface of its own. */
+    /** The window in front that fills the screen has the bars in hand, and no other: it is heard when it hides them with a WindowInsetsController. They have no surface of their own. */
     private Win holder;
-    private final InsetsSourceControl bar = new InsetsSourceControl(InsetsState.ITYPE_STATUS_BAR, null, new Point());
+    private final InsetsSourceControl bar = new InsetsSourceControl(InsetsState.ITYPE_STATUS_BAR, null, new Point()), foot = new InsetsSourceControl(InsetsState.ITYPE_NAVIGATION_BAR, null, new Point());
+    InsetsSourceControl[] controls(Win w) {
+        ArrayList<InsetsSourceControl> l = new ArrayList<>(3);
+        InsetsSourceControl k = Soft.control(w);
+        if (w == holder) { l.add(bar); l.add(foot); }
+        if (k != null) l.add(k);
+        return l.toArray(new InsetsSourceControl[0]);
+    }
     private void hand() {
         Win top = null, old = holder;
         for (Win w : wins) if (w.a.type < 1000 && w.a.width == -1 && w.a.height == -1 && w.shown() && (top == null || w.z() > top.z())) top = w;
         if (top == null || top == old) return;
         holder = top;
         try {
-            if (old != null && wins.contains(old)) old.client.insetsControlChanged(insets(old), new InsetsSourceControl[0]);
-            top.client.insetsControlChanged(insets(top), new InsetsSourceControl[] { bar });
+            if (old != null && wins.contains(old)) old.client.insetsControlChanged(insets(old), controls(old));
+            top.client.insetsControlChanged(insets(top), controls(top));
         } catch (RemoteException e) { }
     }
     void refocus() {
@@ -182,6 +202,7 @@ public abstract class Wm extends IWindowManager.Stub {
         if (web != null) new Handler(Boot.looper).post(web);
         Win best = null;
         for (Win w : sorted()) if (w.shown() && (w.a.flags & NF) == 0 && w.a.type != WindowManager.LayoutParams.TYPE_TOAST) { best = w; break; }
+        if (best != null && best != under && WindowManager.LayoutParams.mayUseInputMethod(best.a.flags)) { under = best; Soft.follow(); }
         if (best == focus) return;
         Win old = focus;
         focus = best;
@@ -208,7 +229,7 @@ public abstract class Wm extends IWindowManager.Stub {
     Drag drag;
     IBinder drag(Win w, SurfaceControl s, float x, float y, float cx, float cy, android.content.ClipData data) {
         // without a finger there is nobody who could let go of it
-        if (w == null || drag != null || touch == null) return null;
+        if (w == null || drag != null || touch == null || touch.in == null) return null;
         Drag g = new Drag();
         g.sc = s; g.cx = cx; g.cy = cy; g.data = data; g.x = x + w.frame.left; g.y = y + w.frame.top;
         // the finger belongs to what is dragged now. (The view may still be busy with the event that began it)
@@ -251,23 +272,26 @@ public abstract class Wm extends IWindowManager.Stub {
         for (Win w : g.told) if (wins.contains(w)) say(w, DragEvent.ACTION_DRAG_ENDED, g, ok);
         if (g.sc != null) try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.remove(g.sc).apply(); }
     }
-    /** Dark or light status bar icons. */
+    /** Is what the bars say dark, because the window is light there? */
+    private boolean dark, darkFoot;
     void appearance(Win w) {
-        if (w.a.type >= 1000 || w.frame.top > 0) return;
-        int v = w.a.systemUiVisibility | w.a.subtreeSystemUiVisibility;
-        boolean light = (v & View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) != 0 || (w.a.insetsFlags.appearance & WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS) != 0;
-        Sys.host("bar " + (barHidden ? 0 : light ? 2 : 1));
+        if (w.a.type >= 1000) return;
+        int v = w.a.systemUiVisibility | w.a.subtreeSystemUiVisibility, a = w.a.insetsFlags.appearance;
+        if (w.frame.top == 0) dark = (v & View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) != 0 || (a & WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS) != 0;
+        if (w.frame.bottom == screen().bottom) darkFoot = (v & View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR) != 0 || (a & WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS) != 0;
+        bars();
     }
-    private boolean wish;
+    private boolean wish, wishFoot;
     /** A game has the whole screen for itself, whether it knows how to ask for it or not. */
-    void game() { hideBar(wish); }
-    void hideBar(boolean h) {
-        wish = h;
-        h |= Prefs.playing;
-        if (h == barHidden) return;
-        barHidden = h;
-        for (Win w : new ArrayList<>(wins)) changed(w);
-        if (focus != null) appearance(focus); else Sys.host("bar " + (h ? 0 : 1));
+    void game() { hide(wish, wishFoot); }
+    void hide(boolean top, boolean bottom) {
+        wish = top; wishFoot = bottom;
+        top |= Prefs.playing; bottom |= Prefs.playing;
+        if (top == barHidden && bottom == footHidden) return;
+        barHidden = top; footHidden = bottom;
+        changed();
+        Soft.follow();
+        bars();
     }
     /** How whoever sits before the device holds it, in quarters of a turn. It counts where the app does not mind. */
     static int user;
@@ -290,12 +314,14 @@ public abstract class Wm extends IWindowManager.Stub {
             // the picture comes when they have drawn themselves (finishDrawing)
             moved(w, w.shown() && t != null, c);
         }
+        Soft.follow();
     }
+    /** What the bars cover of a window, or could */
+    private Rect edges(Win w, boolean always) { boolean on = w.on == null; return new Rect(0, on && w.frame.top == 0 ? always ? barHeight() : top() : 0, 0, on && w.frame.bottom == screen().bottom ? always ? footHeight() : bottom() : 0); }
     /** The place that a window lies on has another size now. */
     void moved(Win w, boolean draws, android.content.res.Configuration c) {
         layout(w); place(w);
-        int b = w.on != null || w.frame.top > 0 ? 0 : barHeight();
-        try { w.client.resized(w.frame, new Rect(0, barHidden ? 0 : b, 0, 0), new Rect(), new Rect(0, b, 0, 0), draws, new MergedConfiguration(c, c), w.frame, true, false, w.on == null ? 0 : w.on.id, new DisplayCutout.ParcelableWrapper()); } catch (RemoteException e) { }
+        try { w.client.resized(w.frame, edges(w, false), new Rect(), edges(w, true), draws, new MergedConfiguration(c, c), w.frame, true, false, w.on == null ? 0 : w.on.id, new DisplayCutout.ParcelableWrapper()); } catch (RemoteException e) { }
     }
     /** It keeps its place, but nothing to draw on. */
     static void bare(Win w) { if (w.sc != null) try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.hide(w.sc); t.remove(w.sc); t.apply(); } w.sc = null; w.drawn = false; }
@@ -303,11 +329,15 @@ public abstract class Wm extends IWindowManager.Stub {
     public int watchRotation(IRotationWatcher w, int d) { watchers.add(w); return getDefaultDisplayRotation(); }
     public void removeRotationWatcher(IRotationWatcher w) { for (int i = watchers.size() - 1; i >= 0; i--) if (watchers.get(i).asBinder() == w.asBinder()) watchers.remove(i); }
     public int getDefaultDisplayRotation() { return Sys.display()[4]; }
-    void changed(Win w) {
-        layout(w); place(w);
-        try { w.client.insetsChanged(insets(w)); } catch (RemoteException e) { }
+    /** What lies on the edges of the screen is something else now. */
+    void changed() {
+        for (Win w : new ArrayList<>(wins)) {
+            Rect was = new Rect(w.frame);
+            layout(w);
+            if (w.frame.equals(was)) place(w); else moved(w, false, Atm.get().config(owner(w)));
+            try { w.client.insetsChanged(insets(w)); } catch (RemoteException e) { }
+        }
     }
-    void ime(int h) { if (h == imeHeight) return; imeHeight = h; for (Win w : new ArrayList<>(wins)) changed(w); }
     void focusApp(IBinder t) { }
     void appVisible(IBinder t, boolean v) { for (Win w : new ArrayList<>(wins)) if (w.a.token == t) try { w.client.dispatchAppVisibility(v); } catch (RemoteException e) { } }
 
@@ -344,12 +374,27 @@ public abstract class Wm extends IWindowManager.Stub {
             for (Tip o : w.tips) { ids |= 1 << o.id; if (o.w == t) f.down = Math.min(f.down, o.down); }
             f.id = Integer.numberOfTrailingZeros(~ids);
             w.tips.add(f);
+            // (keys that touch the screen do not go anywhere)
+            if (meta == 0) w.edge.begin(t, x, y, time);
         }
         if (f == null) return;
+        if (action != 0 && meta == 0) {
+            int k = w.edge.goes(action, x, y, time);
+            if (k == 1) { if (!ours(f.w, 3, meta, x, y, 0)) { w.tell(-1); w.motion(f, 3, time); } f.w = null; w.touch = null; }
+            if (k != 0) { if (action != 2) w.tips.remove(f); return; }
+        }
+        if (ours(f.w, action, meta, x, y, 0)) { if (action == 1 || action == 3) { w.tips.remove(f); if (meta == 0) w.touch = null; } return; }
         if (action == 2) { w.move(f, x, y, at); return; }
         f.at = at; f.x = x; f.y = y;
         w.motion(f, action, time);
         if (action == 1 || action == 3) { w.tips.remove(f); if (meta == 0) w.touch = null; }
+    }
+
+    private final Edge edge = new Edge(this, 0), tool = new Edge(this, PHONE);
+    /** The keyboard and the buttons at the bottom are no windows. Whoever draws them hears of their fingers. */
+    private static boolean ours(Win w, int action, int who, float x, float y, int from) {
+        if (w == Soft.KEYS) Soft.finger(action, who, x, y); else if (w == Edge.BAR) Edge.press(action, who, x, y, from); else return false;
+        return true;
     }
 
     // ---- moves of a finger. They come when the mouse says so, and pictures when the monitor does. As on a phone they wait until the app begins with a picture,
@@ -409,10 +454,11 @@ public abstract class Wm extends IWindowManager.Stub {
         long now = System.nanoTime();
         if (!w.wheels) {
             // there is a finger already
-            if (w.touch != null) return;
+            if (w.touch != null || Soft.hit(null, (int) x, (int) y) || w.buttons((int) y)) return;
             input(0, x, y, now, 0, 0);
             if (w.touch == null) return;
             w.wheels = true;
+            w.edge.drop();
             w.wx = w.tox = x; w.wy = w.toy = y;
             // so far a finger goes before anything moves: that is not to be missing
             float slop = 8 * Sys.display()[2] / 160f + 1;
@@ -460,10 +506,13 @@ public abstract class Wm extends IWindowManager.Stub {
         send(f.w, event(f.down, time, action, n));
     }
     private void motion(Win t, int action, float x, float y, long down, long time) { finger(0, 0, x, y, 1); send(t, event(down, time, action, 1)); }
+    private boolean buttons(int y) { return Boot.way() == 0 && y >= screen().bottom - bottom(); }
     private Win hit(int x, int y) {
+        if (buttons(y)) return Edge.BAR;
         for (Win w : sorted()) {
             int f = w.a.flags;
             if (!w.shown() || w.in == null) continue;
+            if (Soft.hit(w, x, y)) return Soft.KEYS;
             boolean in = w.frame.contains(x, y);
             if ((f & WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE) != 0) continue;
             if (in || (f & (NF | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL)) == 0) return w;
@@ -471,7 +520,7 @@ public abstract class Wm extends IWindowManager.Stub {
         }
         return null;
     }
-    private static void home(int action) { if (action != 1) return; if (Pm.get().home()) Atm.get().home(); else Atm.get().leave("home"); }
+    static void home(int action) { if (action != 1) return; if (Pm.get().home()) Atm.get().home(); else Atm.get().leave("home"); }
     /** With the key Meta held down, Enter goes home and Backspace goes back; the key comes up as what it went down. */
     private int shortcut, shortcutFor;
     private int shortcut(int action, int key, int meta) {
@@ -510,7 +559,7 @@ public abstract class Wm extends IWindowManager.Stub {
     private final android.util.SparseArray<long[]> held = new android.util.SparseArray<>();
     /** So long a key is down at least in a game: many only look what is down when they draw, and would miss a short one. */
     private static final int SEEN = 50;
-    private void key(int action, int key, long down, long time, int meta) {
+    void key(int action, int key, long down, long time, int meta) {
         long[] h = held.get(key);
         if (action == 1 && Prefs.playing && h != null && key != KeyEvent.KEYCODE_BACK && time - h[0] < SEEN) { new Handler(Boot.looper).postDelayed(() -> key(1, key, down, h[0] + SEEN, meta), h[0] + SEEN - time); return; }
         press(action, key, down, time, meta);
@@ -548,7 +597,7 @@ public abstract class Wm extends IWindowManager.Stub {
         if (h != null) down = h[0];
         if (focus == null) { if (key == KeyEvent.KEYCODE_BACK && action == 1) Atm.get().backFallback(); return; }
         KeyEvent e = new KeyEvent(down, time, action, key, action == 0 ? (int) h[1] : 0, meta & ~PHONE, KeyCharacterMap.VIRTUAL_KEYBOARD, 0, KeyEvent.FLAG_FROM_SYSTEM, InputDevice.SOURCE_KEYBOARD);
-        if ((meta & PHONE) == 0 || !board(e)) Sys.send(focus.in, e);
+        if ((meta & PHONE) == 0 && !Soft.seen() || !board(e)) Sys.send(focus.in, e);
     }
     /** Is it for the keyboard? That one hears keys before the window does, unless this is one that lies above it and takes no text: a question. */
     private boolean board(KeyEvent e) { return WindowManager.LayoutParams.mayUseInputMethod(focus.a.flags) && Misc.Ime.takes(e); }
@@ -581,11 +630,20 @@ public abstract class Wm extends IWindowManager.Stub {
         Win t = touch;
         // a finger stays with the window that it came down on; without one it is about the window below it
         if (a == MotionEvent.ACTION_DOWN || t == null) t = hit((int) m.getX(), (int) m.getY());
-        if (a == MotionEvent.ACTION_DOWN) touch = t;
-        if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) touch = null;
-        if (t == null) return false;
+        if (a == MotionEvent.ACTION_DOWN) { touch = t; if (t == null) tool.drop(); else tool.begin(t, m.getX(), m.getY(), m.getEventTime()); }
+        else {
+            int k = tool.goes(a, m.getX(), m.getY(), m.getEventTime());
+            if (k == 1 && t != null) give(t, m, MotionEvent.ACTION_CANCEL);
+            if (a == MotionEvent.ACTION_UP || a == MotionEvent.ACTION_CANCEL) touch = null;
+            if (k != 0) return true;
+        }
+        return t != null && give(t, m, m.getAction());
+    }
+    private static boolean give(Win t, MotionEvent m, int action) {
+        int a = action & MotionEvent.ACTION_MASK, i = m.getActionIndex();
+        if (ours(t, a == MotionEvent.ACTION_POINTER_DOWN ? 0 : a == MotionEvent.ACTION_POINTER_UP ? 1 : a, m.getPointerId(i), m.getX(i), m.getY(i), PHONE)) return true;
         MotionEvent c = MotionEvent.obtain(m);
-        c.offsetLocation(-t.frame.left, -t.frame.top);
+        c.setAction(action); c.offsetLocation(-t.frame.left, -t.frame.top);
         return Sys.send(t.in, c);
     }
     public boolean injectInputAfterTransactionsApplied(InputEvent e, int mode) { if (Probe.now != null) Probe.robot(); return inject(e, mode); }
@@ -661,15 +719,15 @@ public abstract class Wm extends IWindowManager.Stub {
     public void getBaseDisplaySize(int d, Point p) { getInitialDisplaySize(d, p); }
     public int getInitialDisplayDensity(int d) { return Sys.display()[2]; }
     public int getBaseDisplayDensity(int d) { return Sys.display()[2]; }
-    public boolean hasNavigationBar(int d) { return false; }
+    public boolean hasNavigationBar(int d) { return d == 0 && footHeight() > 0; }
     public int getDockedStackSide() { return -1; }
     public int getPreferredOptionsPanelGravity(int d) { return Gravity.CENTER_HORIZONTAL | Gravity.BOTTOM; }
-    public void getStableInsets(int d, Rect r) { r.set(0, d == 0 ? barHeight() : 0, 0, 0); }
+    public void getStableInsets(int d, Rect r) { r.set(0, d == 0 ? barHeight() : 0, 0, d == 0 ? footHeight() : 0); }
     public boolean getWindowInsets(WindowManager.LayoutParams a, int d, Rect c, Rect s, DisplayCutout.ParcelableWrapper cut, InsetsState out) {
         if (d != 0) { out.set(new InsetsState(), true); c.setEmpty(); s.setEmpty(); return false; }
-        out.set(insets(null), true); c.set(0, barHidden ? 0 : barHeight(), 0, 0); s.set(0, barHeight(), 0, 0); return false;
+        out.set(insets(null), true); c.set(0, top(), 0, bottom()); s.set(0, barHeight(), 0, footHeight()); return false;
     }
-    public Region getCurrentImeTouchRegion() { return new Region(); }
+    public Region getCurrentImeTouchRegion() { Rect r = screen(); r.top = r.bottom - Soft.over(null); return new Region(r); }
 
     abstract static class Session extends IWindowSession.Stub {
         Wm wm;
@@ -688,9 +746,8 @@ public abstract class Wm extends IWindowManager.Stub {
             wm.layout(w);
             frame.set(w.frame);
             st.set(wm.insets(w), true);
-            int b = w.on != null || w.frame.top > 0 ? 0 : barHeight();
-            ci.set(0, wm.barHidden ? 0 : b, 0, 0);
-            si.set(0, b, 0, 0);
+            ci.set(wm.edges(w, false));
+            si.set(wm.edges(w, true));
             return WindowManagerGlobal.ADD_FLAG_APP_VISIBLE | (wm.fingers ? WindowManagerGlobal.ADD_FLAG_IN_TOUCH_MODE : 0);
         }
         public int addToDisplay(IWindow c, int seq, WindowManager.LayoutParams a, int vis, int disp, Rect f, Rect ci, Rect si, DisplayCutout.ParcelableWrapper cut, InputChannel ch, InsetsState st, InsetsSourceControl[] ctl) { return addToDisplayAsUser(c, seq, a, vis, disp, 0, f, ci, si, cut, ch, st, ctl); }
@@ -708,6 +765,7 @@ public abstract class Wm extends IWindowManager.Stub {
             wm.tips.removeIf(f -> f.w == w);
             if (wm.focus == w) wm.focus = null;
             if (wm.holder == w) wm.holder = null;
+            if (wm.under == w) { wm.under = null; Soft.follow(); }
             wm.restack();
             wm.refocus();
         }
@@ -722,8 +780,8 @@ public abstract class Wm extends IWindowManager.Stub {
             w.vis = vis;
             if (w.a.type < 1000 && w.on == null) {
                 int v = w.a.systemUiVisibility | w.a.subtreeSystemUiVisibility;
-                boolean hide = (w.a.flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0 || (v & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0 || w.wants != null && !w.wants.getSourceOrDefaultVisibility(InsetsState.ITYPE_STATUS_BAR);
-                if (vis == View.VISIBLE && w.a.width == -1 && w.a.height == -1) wm.hideBar(hide);
+                boolean top = (w.a.flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0 || (v & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0 || w.hides(InsetsState.ITYPE_STATUS_BAR);
+                if (vis == View.VISIBLE && w.a.width == -1 && w.a.height == -1) wm.hide(top, (v & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0 || w.hides(InsetsState.ITYPE_NAVIGATION_BAR));
             }
             wm.layout(w);
             if (vis == View.VISIBLE) {
@@ -751,12 +809,14 @@ public abstract class Wm extends IWindowManager.Stub {
             android.content.res.Configuration g = Atm.get().config(owner(w));
             mc.setConfiguration(g, g);
             wm.refocus();
-            if (ctl != null && w == wm.holder) ctl[0] = wm.bar;
+            // (the window has only one such list, and what it got the last time is still in it)
+            if (ctl != null) { InsetsSourceControl[] l = wm.controls(w); for (int i = 0; i < ctl.length; i++) ctl[i] = i < l.length ? l[i] : null; }
             if (w == wm.focus) wm.appearance(w);
             return res;
         }
         public void finishDrawing(IWindow c, SurfaceControl.Transaction t) { Win w = wm.of(c); if (w == null || w.on != null) return; if (Atm.get().front(owner(w))) Sys.host("seen"); Atm.get().drawn(owner(w)); if (!w.drawn) { w.drawn = true; if ((w.a.flags & WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0) wm.place(w); if (w.splash != null) w.splash.end(); Sys.host("drawn " + w.a.getTitle()); } }
-        public void insetsModified(IWindow c, InsetsState s) { Win w = wm.of(c); if (w == null) return; w.wants = new InsetsState(s, true); if (w == wm.holder) wm.hideBar(!s.getSourceOrDefaultVisibility(InsetsState.ITYPE_STATUS_BAR)); }
+        public void insetsModified(IWindow c, InsetsState s) { Win w = wm.of(c); if (w == null) return; w.wants = new InsetsState(s, true); if (w == wm.holder) wm.hide(w.hides(InsetsState.ITYPE_STATUS_BAR), w.hides(InsetsState.ITYPE_NAVIGATION_BAR)); Soft.heard(w, s); }
+        public void reportSystemGestureExclusionChanged(IWindow c, java.util.List<Rect> l) { Win w = wm.of(c); if (w != null) w.keeps = l; }
         public void getDisplayFrame(IWindow c, Rect r) { r.set(wm.screen(wm.of(c))); }
         public boolean getInTouchMode() { return wm.fingers; }
         public void setInTouchMode(boolean on) { wm.fingers = on; }

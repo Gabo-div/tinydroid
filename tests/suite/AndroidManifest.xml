@@ -69,6 +69,7 @@
         <activity android:name=".Other$Two" android:label="The two"><intent-filter><action android:name="id.tinydroid.suite.PICK" /><category android:name="android.intent.category.DEFAULT" /></intent-filter><intent-filter android:priority="5"><action android:name="id.tinydroid.suite.SURE" /><category android:name="android.intent.category.DEFAULT" /></intent-filter></activity>
         <activity android:name=".Instrument$Screen" />
         <activity android:name=".Instrument$Empty" android:theme="@style/Empty" />
+        <activity android:name=".Instrument$Behind" android:configChanges="keyboard|keyboardHidden|orientation|screenLayout|screenSize|smallestScreenSize|uiMode" android:theme="@android:style/Theme.Material.Light.NoActionBar" />
         <activity android:name=".Logins$Lasting" android:exported="true" />
         <receiver android:name=".Services$Broadcasts" android:process=":other" />
     </application>

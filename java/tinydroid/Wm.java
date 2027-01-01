@@ -20,6 +20,8 @@ public abstract class Wm extends IWindowManager.Stub {
         IWindow client; Id id; WindowManager.LayoutParams a; Win parent; InputChannel in; SurfaceControl sc; final Rect frame = new Rect(); final android.graphics.Point told = new android.graphics.Point(); int reqW, reqH, vis = View.GONE, order, rank; boolean drawn; Splash splash; InsetsState wants; /* parts of it that are not for swipes from the sides */ java.util.List<Rect> keeps; IBinder app; /* the display of the app that it lies on, if not on the screen */ Boards.Board on;
         boolean shown() { return sc != null && vis == View.VISIBLE && (parent == null || parent.shown()); }
         boolean hides(int bar) { return wants != null && !wants.getSourceOrDefaultVisibility(bar); }
+        /** Does it want no status bar? There are three ways to say so. */
+        boolean hidesTop() { return (a.flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0 || ((a.systemUiVisibility | a.subtreeSystemUiVisibility) & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0 || hides(InsetsState.ITYPE_STATUS_BAR); }
         int z() { return parent == null ? rank * 100 : parent.z() + sub(a.type); }
     }
     /** What a window is called by others: transitions of views ask whether two of them are in the same one. */
@@ -61,7 +63,7 @@ public abstract class Wm extends IWindowManager.Stub {
     }
     static int sub(int t) { switch (t) { case 1001: return -2; case 1004: return -1; case 1002: return 2; case 1005: return 3; default: return 1; } }
     /** Height of the status bar; the bar itself is drawn by the compositor. */
-    static int barHeight() { return 24 * Sys.display()[2] / 160; }
+    static int barHeight() { return Boot.bar(); }
     /** And of the bar at the bottom, which has a handle or buttons (Edge). 0: there is none */
     static int footHeight() { return Boot.foot(); }
     private int top() { return barHidden ? 0 : barHeight(); }
@@ -89,22 +91,47 @@ public abstract class Wm extends IWindowManager.Stub {
         InsetsSource t = s.getSource(InsetsState.ITYPE_TOP_TAPPABLE_ELEMENT);
         t.setFrame(0, 0, d.right, barHeight());
         t.setVisible(!barHidden);
+        Rect safe = Boot.cut().getSafeInsets();
+        if (safe.top > 0) s.getSource(InsetsState.ITYPE_TOP_DISPLAY_CUTOUT).setFrame(0, 0, d.right, safe.top);
+        if (safe.left > 0) s.getSource(InsetsState.ITYPE_LEFT_DISPLAY_CUTOUT).setFrame(0, 0, safe.left, d.bottom);
+        if (safe.right > 0) s.getSource(InsetsState.ITYPE_RIGHT_DISPLAY_CUTOUT).setFrame(d.right - safe.right, 0, d.right, d.bottom);
         Soft.insets(s, w);
         return s;
     }
+    /** What is cut out of the screen, as this window has it: nothing of it if it lies beside that */
+    private DisplayCutout cut(Win w) {
+        if (w.on != null) return DisplayCutout.NO_CUTOUT;
+        Rect d = screen(), f = w.frame;
+        return Boot.cut().inset(Math.max(0, f.left), Math.max(0, f.top), Math.max(0, d.right - f.right), Math.max(0, d.bottom - f.bottom));
+    }
+    /** Where this window may be because of that, as Android's DisplayPolicy has it. At the top most apps expect the status bar, and keep away from there themselves; without one only those come near that say they can. */
+    private Rect safe(Win w, Rect d) {
+        WindowManager.LayoutParams a = w.a;
+        final int in = WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN | WindowManager.LayoutParams.FLAG_LAYOUT_INSET_DECOR;
+        int mode = a.layoutInDisplayCutoutMode;
+        Rect r = new Rect(d);
+        if (w.on != null || mode == WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) return r;
+        boolean edges = mode == WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES, lies = d.width() >= d.height();
+        Rect safe = Boot.cut().getSafeInsets();
+        if (!(edges && !lies) && !(mode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER && (a.flags & in) == in && !w.hidesTop())) r.top += safe.top;
+        if (!(edges && lies)) { r.left += safe.left; r.right -= safe.right; }
+        return r;
+    }
     void layout(Win w) {
         WindowManager.LayoutParams a = w.a;
-        Rect d = screen(w), p = new Rect(d);
+        Rect d = screen(w), p = new Rect(d), s = safe(w, d);
         int fit = w.on != null ? 0 : a.getFitInsetsTypes();
         if ((fit & WindowInsets.Type.statusBars()) != 0) p.top += top();
         p.bottom -= Math.max((fit & WindowInsets.Type.navigationBars()) != 0 ? bottom() : 0, (fit & WindowInsets.Type.ime()) != 0 ? Soft.over(w) : 0);
-        if (w.parent != null && (a.flags & WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN) == 0) p.set(w.parent.frame);
+        boolean in = (a.flags & WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN) != 0;
+        if (w.parent != null && !in) p.set(w.parent.frame);
+        else if (!in || a.isFullscreen() || a.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION) p.intersectUnchecked(s);
         int pw = p.width(), ph = p.height();
         int W = a.width == -1 ? pw : a.width == -2 ? w.reqW : a.width, H = a.height == -1 ? ph : a.height == -2 ? w.reqH : a.height;
         boolean free = (a.flags & WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS) != 0;
         if (!free) { W = Math.min(W, a.width == -2 && w.parent != null ? d.width() : Math.max(pw, 0)); H = Math.min(H, w.parent != null ? d.height() : Math.max(ph, 0)); }
         Gravity.apply(a.gravity, W, H, p, (int) (a.x + a.horizontalMargin * pw), (int) (a.y + a.verticalMargin * ph), w.frame);
-        if (!free) Gravity.applyDisplay(a.gravity, d, w.frame);
+        if (!free) Gravity.applyDisplay(a.gravity, s, w.frame);
     }
     private void place(Win w) {
         try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) {
@@ -278,6 +305,8 @@ public abstract class Wm extends IWindowManager.Stub {
         if (w.a.type >= 1000) return;
         int v = w.a.systemUiVisibility | w.a.subtreeSystemUiVisibility, a = w.a.insetsFlags.appearance;
         if (w.frame.top == 0) dark = (v & View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR) != 0 || (a & WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS) != 0;
+        // it has to stay below what is cut out there, and nothing lies behind the bar
+        else if (w.a.type == WindowManager.LayoutParams.TYPE_BASE_APPLICATION && w.a.isFullscreen() && w.frame.top == Boot.cut().getSafeInsetTop()) dark = false;
         if (w.frame.bottom == screen().bottom) darkFoot = (v & View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR) != 0 || (a & WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS) != 0;
         bars();
     }
@@ -321,7 +350,7 @@ public abstract class Wm extends IWindowManager.Stub {
     /** The place that a window lies on has another size now. */
     void moved(Win w, boolean draws, android.content.res.Configuration c) {
         layout(w); place(w);
-        try { w.client.resized(w.frame, edges(w, false), new Rect(), edges(w, true), draws, new MergedConfiguration(c, c), w.frame, true, false, w.on == null ? 0 : w.on.id, new DisplayCutout.ParcelableWrapper()); } catch (RemoteException e) { }
+        try { w.client.resized(w.frame, edges(w, false), new Rect(), edges(w, true), draws, new MergedConfiguration(c, c), w.frame, true, false, w.on == null ? 0 : w.on.id, new DisplayCutout.ParcelableWrapper(cut(w))); } catch (RemoteException e) { }
     }
     /** It keeps its place, but nothing to draw on. */
     static void bare(Win w) { if (w.sc != null) try (SurfaceControl.Transaction t = new SurfaceControl.Transaction()) { t.hide(w.sc); t.remove(w.sc); t.apply(); } w.sc = null; w.drawn = false; }
@@ -725,7 +754,7 @@ public abstract class Wm extends IWindowManager.Stub {
     public void getStableInsets(int d, Rect r) { r.set(0, d == 0 ? barHeight() : 0, 0, d == 0 ? footHeight() : 0); }
     public boolean getWindowInsets(WindowManager.LayoutParams a, int d, Rect c, Rect s, DisplayCutout.ParcelableWrapper cut, InsetsState out) {
         if (d != 0) { out.set(new InsetsState(), true); c.setEmpty(); s.setEmpty(); return false; }
-        out.set(insets(null), true); c.set(0, top(), 0, bottom()); s.set(0, barHeight(), 0, footHeight()); return false;
+        out.set(insets(null), true); c.set(0, top(), 0, bottom()); s.set(0, barHeight(), 0, footHeight()); cut.set(Boot.cut()); return false;
     }
     public Region getCurrentImeTouchRegion() { Rect r = screen(); r.top = r.bottom - Soft.over(null); return new Region(r); }
 
@@ -748,6 +777,7 @@ public abstract class Wm extends IWindowManager.Stub {
             st.set(wm.insets(w), true);
             ci.set(wm.edges(w, false));
             si.set(wm.edges(w, true));
+            cut.set(wm.cut(w));
             return WindowManagerGlobal.ADD_FLAG_APP_VISIBLE | (wm.fingers ? WindowManagerGlobal.ADD_FLAG_IN_TOUCH_MODE : 0);
         }
         public int addToDisplay(IWindow c, int seq, WindowManager.LayoutParams a, int vis, int disp, Rect f, Rect ci, Rect si, DisplayCutout.ParcelableWrapper cut, InputChannel ch, InsetsState st, InsetsSourceControl[] ctl) { return addToDisplayAsUser(c, seq, a, vis, disp, 0, f, ci, si, cut, ch, st, ctl); }
@@ -780,8 +810,7 @@ public abstract class Wm extends IWindowManager.Stub {
             w.vis = vis;
             if (w.a.type < 1000 && w.on == null) {
                 int v = w.a.systemUiVisibility | w.a.subtreeSystemUiVisibility;
-                boolean top = (w.a.flags & WindowManager.LayoutParams.FLAG_FULLSCREEN) != 0 || (v & View.SYSTEM_UI_FLAG_FULLSCREEN) != 0 || w.hides(InsetsState.ITYPE_STATUS_BAR);
-                if (vis == View.VISIBLE && w.a.width == -1 && w.a.height == -1) wm.hide(top, (v & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0 || w.hides(InsetsState.ITYPE_NAVIGATION_BAR));
+                if (vis == View.VISIBLE && w.a.width == -1 && w.a.height == -1) wm.hide(w.hidesTop(), (v & View.SYSTEM_UI_FLAG_HIDE_NAVIGATION) != 0 || w.hides(InsetsState.ITYPE_NAVIGATION_BAR));
             }
             wm.layout(w);
             if (vis == View.VISIBLE) {
@@ -804,6 +833,7 @@ public abstract class Wm extends IWindowManager.Stub {
             ci.setEmpty(); vi.setEmpty(); si.setEmpty();
             back.set(w.frame);
             size.set(w.frame.width(), w.frame.height());
+            cut.set(wm.cut(w));
             st.set(wm.insets(w), true);
             // one that lies below hears about the way the device is held when it is in front again
             android.content.res.Configuration g = Atm.get().config(owner(w));

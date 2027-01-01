@@ -318,6 +318,10 @@ fn bottom(way: i32, v: Value, is: impl Fn(&str) -> bool) -> Value {
     };
     Value { ty: v.ty, data }
 }
+/// How high the status bar is, in dp
+pub static TOP: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(24);
+/// The framework's own table knows one height for it. A phone that has something cut out of its screen there has another one; `status_bar_height` and the one for a phone that lies lead to this.
+fn top(dp: i32, v: Value, is: impl Fn(&str) -> bool) -> Value { if (v.ty, v.data) == (5, 24 << 8 | 1) && is("status_bar_height_portrait") { Value { ty: 5, data: (dp as u32) << 8 | 1 } } else { v } }
 /// May something lie behind the bar at the bottom, so that one sees the buttons on any page? (android.R.attr.enforceNavigationBarContrast)
 const CONTRAST: u32 = 0x0101_0605;
 /// Bags with more entries than this are not kept, except for the last one.
@@ -398,7 +402,10 @@ impl Assets {
         if fl & 1 != 0 { return Some((Value { ty: T_REF, data: id }, f)); }
         let o = f.entry + rd16(d, f.entry) as usize;
         let v = self.val(f.cookie, f.pkg, rd8(d, o + 3), rd32(d, o + 4));
-        Some((if id >> 24 == 1 { bottom(WAY.load(std::sync::atomic::Ordering::Relaxed), v, |s| self.apks[f.cookie as usize].pkgs[f.pkg].keys.eq(rd32(d, f.entry + 4), s)) } else { v }, f))
+        if id >> 24 != 1 { return Some((v, f)); }
+        let is = |s: &str| self.apks[f.cookie as usize].pkgs[f.pkg].keys.eq(rd32(d, f.entry + 4), s);
+        let v = top(TOP.load(std::sync::atomic::Ordering::Relaxed), bottom(WAY.load(std::sync::atomic::Ordering::Relaxed), v, is), is);
+        Some((v, f))
     }
     /// Follow references. Returns the cookie of the final value.
     pub fn resolve(&mut self, mut cookie: i32, v: &mut Value, density: &mut u16, flags: &mut u32, last: &mut u32) -> i32 {
@@ -648,6 +655,18 @@ mod tests {
         assert!(of(0, yes, "config_navBarNeedsScrim") == yes && of(2, yes, "config_navBarNeedsScrim") == no);
         // what else is as large or as small has nothing to do with it
         for way in [-1, 0, 2] { for x in [dp48, no, yes, v(16, 0)] { assert!(of(way, x, "") == x); } }
+    }
+    #[test]
+    fn what_the_framework_says_of_the_status_bar() {
+        use super::{top, Value};
+        let v = |ty, data| Value { ty, data };
+        let (dp24, same) = (v(5, 0x1801), v(1, 0x0105_0000));
+        let of = |dp, was: Value, name: &str| top(dp, was, |s| s == name);
+        assert!(of(24, dp24, "status_bar_height_portrait") == dp24);
+        // as high as what is cut out of the screen there
+        assert!(of(40, dp24, "status_bar_height_portrait") == v(5, 0x2801) && of(48, dp24, "status_bar_height_portrait") == v(5, 0x3001));
+        // the other names for it lead to that one, and what else is as high has nothing to do with it
+        for dp in [24, 40, 48] { assert!(of(dp, same, "status_bar_height") == same && of(dp, same, "status_bar_height_landscape") == same && of(dp, dp24, "") == dp24); }
     }
     #[test]
     fn scripts() {

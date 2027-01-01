@@ -27,7 +27,7 @@ public class Settings extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(Color.WHITE);
         TextView title = text(tr("Settings"), 20, Color.WHITE, "sans-serif-medium");
-        title.setGravity(Gravity.CENTER_VERTICAL); title.setBackgroundColor(Browse.DEEP); title.setPadding(dp(20), dp(24), dp(20), 0);
+        title.setGravity(Gravity.CENTER_VERTICAL); title.setBackgroundColor(Browse.DEEP); title.setPadding(dp(20), dp(24), dp(20), 0); Browse.head(title);
         root.addView(title, new LinearLayout.LayoutParams(-1, dp(80)));
         LinearLayout l = new LinearLayout(this);
         l.setOrientation(LinearLayout.VERTICAL);
@@ -76,6 +76,9 @@ public class Settings extends Activity {
             section(l, tr("Bar at the bottom"));
             String[] bar = { tr("Swipes"), tr("Buttons"), tr("No bar") }, does = { tr("Swipe up from the bar to go to the home screen, and in from the left or right edge to go back."), tr("Back and Home."), tr("Apps have the whole height.") };
             for (int i = 0; i < Prefs.WAYS.length; i++) { int n = Prefs.WAYS[i]; row(l, bar[i], does[i], true, () -> Prefs.way() == n, () -> Prefs.way(n)); }
+            section(l, tr("Cut out of the screen"));
+            String[] cut = { tr("Nothing"), tr("Hole"), tr("Notch") }, looks = { tr("Apps have all of the screen."), tr("For a small camera at the top. The status bar is higher."), tr("A wide one, as on older phones. The status bar is higher.") };
+            for (int i = 0; i < Prefs.CUTS.length; i++) { String n = Prefs.CUTS[i]; row(l, cut[i], looks[i], true, () -> Prefs.cut().equals(n), () -> Prefs.cut(n)); }
         }
         section(l, tr("Status bar"));
         row(l, tr("Show FPS"), tr("How many frames were really shown in the last second."), false, Prefs::meter, () -> Prefs.meter(!Prefs.meter()));

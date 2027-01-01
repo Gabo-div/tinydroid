@@ -53,7 +53,8 @@ final class Soft {
         if (!want) { if (on) { on = false; try { at.client.hideInsets(IME, true); } catch (RemoteException e) { } } return; }
         int[] d = Sys.display();
         int foot = wm.bottom();
-        Rect r = new Rect(0, d[1] - Math.min(256 * d[2] / 160 + foot, d[1] / 2), d[0], d[1]);
+        DisplayCutout k = Boot.cut();
+        Rect r = new Rect(k.getSafeInsetLeft(), d[1] - Math.min(256 * d[2] / 160 + foot, d[1] / 2), d[0] - k.getSafeInsetRight(), d[1]);
         boolean moved = !r.equals(frame), anew = !on;
         frame.set(r);
         if (sc == null) sc = new SurfaceControl.Builder(wm.ss).setName("keyboard").setBufferSize(r.width(), r.height()).build();

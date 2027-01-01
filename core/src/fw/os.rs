@@ -409,6 +409,7 @@ pub fn register(n: &mut Nats) {
             "bar" => { let b = v.parse().unwrap_or(1); if vm.ext.fw.ui.bar != b { vm.ext.fw.ui.bar = b; vm.ext.fw.ui.at = 0; super::sysui::damage_bar(vm); } }
             "foot" => super::sysui::foot(vm, v),
             "edge" => super::sysui::edge(vm, v),
+            "cut" => super::sysui::cut(vm, v),
             "way" => super::res::WAY.store(v.parse().unwrap_or(2), std::sync::atomic::Ordering::Relaxed),
             "notes" => { vm.ext.fw.ui.notes = v.parse().unwrap_or(0); super::sysui::damage_bar(vm); }
             "toast" => { let (ms, t) = v.split_once(' ').unwrap_or(("2000", v)); let ms = ms.parse().unwrap_or(2000); let t = t.to_string(); super::sysui::toast(vm, &t, ms); }

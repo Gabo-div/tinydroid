@@ -62,6 +62,17 @@ public class Browse extends Activity {
         w.setStatusBarColor(0); w.setNavigationBarColor(last);
         w.getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN | (Color.luminance(last) > 0.5f ? View.SYSTEM_UI_FLAG_LIGHT_NAVIGATION_BAR : 0));
     }
+    /** The head of such a page is made for a status bar of 24 dp. Where that one is higher, because something is cut out of the screen, it grows by as much. */
+    public static void head(View v) {
+        int was = v.getPaddingTop(), bar = Math.round(24 * v.getResources().getDisplayMetrics().density);
+        v.setOnApplyWindowInsetsListener((x, i) -> {
+            int more = was + Math.max(0, i.getStableInsetTop() - bar) - x.getPaddingTop();
+            if (more == 0) return i;
+            if (x.getLayoutParams().height > 0) x.getLayoutParams().height += more;
+            x.setPaddingRelative(x.getPaddingStart(), x.getPaddingTop() + more, x.getPaddingEnd(), x.getPaddingBottom());
+            return i;
+        });
+    }
     /** Nothing at all is painted behind the bar at the bottom. (Only after the window has read its theme, which has its own say in this) */
     public static void through(Activity a) { a.getWindow().setNavigationBarColor(0); a.getWindow().setNavigationBarContrastEnforced(false); }
     /** A screen that is only a question lets what lies behind it show, also behind the bars. */
@@ -83,7 +94,7 @@ public class Browse extends Activity {
         LinearLayout head = new LinearLayout(this);
         head.setOrientation(LinearLayout.VERTICAL);
         head.setBackgroundColor(DEEP);
-        head.setPadding(0, dp(24), 0, dp(12));
+        head.setPadding(0, dp(24), 0, dp(12)); head(head);
         LinearLayout line = new LinearLayout(this);
         line.setGravity(Gravity.CENTER_VERTICAL);
         line.setPaddingRelative(dp(20), 0, dp(4), 0);

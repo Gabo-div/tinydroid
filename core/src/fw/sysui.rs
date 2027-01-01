@@ -7,8 +7,32 @@ use crate::vm::*;
 use std::rc::Rc;
 
 #[derive(Default)]
-pub struct Ui { pub bar: u8, foot: Foot, edge: Option<Edge>, pub text: (String, String), pub toast: Option<(String, u64)>, pub at: u64, /* say how many pictures there were in the last second */ pub meter: bool, /* and nothing about memory */ pub bare: bool, /* what it says about that */ ram: [u64; 3], /* notifications */ pub notes: u32, /* the clock has twelve hours */ pub noon: bool, /* it begins on the right */ pub back: bool, seen: (u32, u64) }
-pub fn bar_h(vm: &Vm) -> i32 { 24 * vm.ext.fw.screen.dpi / 160 }
+pub struct Ui { pub bar: u8, foot: Foot, edge: Option<Edge>, cut: Option<Cut>, pub text: (String, String), pub toast: Option<(String, u64)>, pub at: u64, /* say how many pictures there were in the last second */ pub meter: bool, /* and nothing about memory */ pub bare: bool, /* what it says about that */ ram: [u64; 3], /* notifications */ pub notes: u32, /* the clock has twelve hours */ pub noon: bool, /* it begins on the right */ pub back: bool, seen: (u32, u64) }
+pub fn bar_h(vm: &Vm) -> i32 { high(vm.ext.fw.ui.cut, vm.ext.fw.screen.dpi) }
+
+/// What is cut out of the screen, as on a phone with its camera there (tinydroid/Boot.config): a hole, or a notch
+#[derive(Clone, Copy, PartialEq)]
+struct Cut { at: IRect, round: bool }
+impl Cut {
+    /// If not, it is at a side, because the device lies.
+    fn above(&self) -> bool { self.at.t == 0 }
+}
+/// How high the status bar is: nothing of what is cut out there reaches further down.
+fn high(cut: Option<Cut>, dpi: i32) -> i32 { cut.filter(Cut::above).map_or(24 * dpi / 160, |c| c.at.b) }
+/// So much of the bar is not for letters, at the left and at the right.
+fn sides(cut: Option<Cut>, w: i32) -> (i32, i32) { match cut { Some(c) if !c.above() => if c.at.l == 0 { (c.at.r, 0) } else { (0, w - c.at.l) }, _ => (0, 0) } }
+/// "left top right bottom round", or nothing
+pub fn cut(vm: &mut Vm, s: &str) {
+    let c = (!s.is_empty()).then(|| Cut { at: IRect::new(number(s, 0), number(s, 1), number(s, 2), number(s, 3)), round: number::<u8>(s, 4) != 0 });
+    let dpi = vm.ext.fw.screen.dpi;
+    super::res::TOP.store(c.filter(Cut::above).map_or(24, |c| (c.at.b * 160 + dpi / 2) / dpi), std::sync::atomic::Ordering::Relaxed);
+    if vm.ext.fw.ui.cut == c { return; }
+    damage_bar(vm);
+    let was = std::mem::replace(&mut vm.ext.fw.ui.cut, c);
+    let s = &mut vm.ext.fw.screen;
+    for c in was.iter().chain(&c) { s.damage = s.damage.union(&c.at); }
+    damage_bar(vm);
+}
 
 /// The bar at the bottom, as the system services want it (tinydroid/Wm.bars)
 #[derive(Default, Clone, Copy, PartialEq)]
@@ -75,6 +99,11 @@ fn figures(rate: Option<f64>, ram: Option<(u64, u64, u64)>) -> String {
     let ram = ram.map(|(own, files, web)| [("", own, 1), ("cache ", files, 4096), ("web ", web, 1)].iter().filter(|x| x.1 >= x.2).map(|(n, kb, _)| format!("{n}{:.0} MB", *kb as f64 / 1024.)).collect::<Vec<_>>().join(" + "));
     [rate, ram].into_iter().flatten().filter(|s| !s.is_empty()).collect::<Vec<_>>().join("   ")
 }
+/// As much of it as there is room for, from the front. Its first part is there in any case.
+fn fit(mut s: &str, room: f32, mut wide: impl FnMut(&str) -> f32) -> &str {
+    while wide(s) > room { match s.rfind("   ").max(s.rfind(" + ")) { Some(i) => s = &s[..i], None => break } }
+    s
+}
 /// So much (KiB) our own memory, and that of files, has to be more or less before anybody hears of it
 const OWN: u64 = 768;
 const FILES: u64 = 3 << 10;
@@ -100,6 +129,7 @@ pub fn places(vm: &Vm) -> Vec<IRect> {
     if u.bar != 0 || u.meter { v.push(IRect::new(0, 0, s.w, bar_h(vm))); }
     if u.foot.kind != 0 { v.push(foot_at(s, u.foot.kind)); }
     if let Some(e) = &u.edge { v.push(edge_at(s, e)); }
+    v.extend(u.cut.map(|c| c.at));
     v.extend(super::soft::above_at(vm));
     if u.toast.is_some() { v.push(room(s)); }
     v
@@ -115,8 +145,9 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
         let q: Vec<u16> = a.encode_utf16().collect();
         let run = super::text::shape(vm, &q, &p, None);
         // what is so wide and stands there, or on the other side
-        let back = vm.ext.fw.ui.back;
-        let side = |x: f32, own: f32| if back { w - x - own } else { x };
+        let (back, cut) = (vm.ext.fw.ui.back, vm.ext.fw.ui.cut);
+        let (l, w) = { let (l, r) = sides(cut, vm.ext.fw.screen.w); (l as f32, w - (l + r) as f32) };
+        let side = |x: f32, own: f32| l + if back { w - x - own } else { x };
         r.text(&run, side(14. * d, run.width), base, &p);
         // somebody has something to say: a dot beside the clock
         if vm.ext.fw.ui.notes > 0 { let (x, y) = (side(20. * d + run.width, 6. * d), h as f32 / 2. - 3. * d); let mut o = Path::default(); o.oval(&Rect::new(x, y, x + 6. * d, y + 6. * d), true); r.path(&o, &p); }
@@ -137,8 +168,11 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
         r.path(&f, &Paint { color: if on { c } else { c & 0xff_ffff | (c >> 24) * 3 / 10 << 24 }, ..p.clone() });
         if !b.is_empty() {
             let p2 = Paint { size: 11.5 * d, ..p.clone() };
-            let q: Vec<u16> = b.encode_utf16().collect();
-            let run = super::text::shape(vm, &q, &p2, None);
+            let mut shape = |s: &str| super::text::shape(vm, &s.encode_utf16().collect::<Vec<_>>(), &p2, None);
+            // between what is cut out of the bar and the signs
+            let room = cut.filter(Cut::above).map(|c| if back { c.at.l as f32 - cx } else { cx - c.at.r as f32 } - 20. * d);
+            let t = room.map_or(b.as_str(), |room| fit(&b, room, |s| shape(s).width));
+            let run = shape(t);
             r.text(&run, if back { cx + 14. * d } else { cx - 14. * d - run.width }, base - 0.6 * d, &p2);
         }
     }
@@ -215,11 +249,33 @@ pub fn draw(vm: &mut Vm, r: &mut Ren, dmg: &IRect) {
         r.path(&o, &Paint { color: 0xf0323_232, flags: F_AA, ..Default::default() });
         for (i, l) in lines.iter().enumerate() { r.text(l, (w - l.width) / 2., y + 13. * d + lh * i as f32 + 14.2 * d, &p); }
     }
+    // there is no screen here
+    if let Some(Cut { at, round }) = vm.ext.fw.ui.cut.filter(|c| !dmg.sect(&c.at).empty()) {
+        let (b, k) = (at.f(), if round { 11. * d } else { 20. * d });
+        // a notch goes on beyond the edge, where nobody sees its other corners
+        let b = if round { let (x, y) = ((b.l + b.r) / 2., (b.t + b.b) / 2.); Rect::new(x, y, x, y).grow(k) } else if at.t == 0 { Rect { t: -k, ..b } } else if at.l == 0 { Rect { l: -k, ..b } } else { Rect { r: b.r + k, ..b } };
+        let mut o = Path::default(); o.rrect(&b, &[(k, k); 4], true); r.path(&o, &Paint { color: 0xff00_0000, flags: F_AA, ..Default::default() });
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{button, figures, handle, steady, FILES, OWN};
+    use super::{button, figures, fit, handle, high, sides, steady, Cut, IRect, FILES, OWN};
+    #[test]
+    fn what_is_cut_out_of_the_screen() {
+        let cut = |l, t, r, b| Some(Cut { at: IRect::new(l, t, r, b), round: false });
+        let (none, above, left, right) = (None, cut(264, 0, 456, 96), cut(0, 264, 96, 456), cut(1184, 264, 1280, 456));
+        // the bar reaches as far down as what is cut out of it
+        assert_eq!([none, above, left, right].map(|c| high(c, 320)), [48, 96, 48, 48]);
+        // at a side there is no room in it
+        assert_eq!([none, above, left, right].map(|c| sides(c, 1280)), [(0, 0), (0, 0), (96, 0), (0, 96)]);
+    }
+    #[test]
+    fn what_has_room_beside_it() {
+        let all = "60 fps   38 MB + cache 8 MB + web 140 MB";
+        assert_eq!([400., 399., 269., 139., 10.].map(|room| fit(all, room, |s| s.len() as f32 * 10.)), [all, "60 fps   38 MB + cache 8 MB", "60 fps   38 MB", "60 fps", "60 fps"]);
+        assert_eq!(fit("", 0., |_| 0.), "");
+    }
     #[test]
     fn the_handle_lies_inside_the_bar() {
         for (w, h, dpi) in [(1080, 2400, 420), (540, 960, 240), (960, 540, 240), (320, 480, 160)] {

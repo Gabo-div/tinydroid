@@ -78,6 +78,7 @@ The details are in [an architecture document](docs/architecture.md).
 - the Wi-Fi of the device can be turned off and on;
 - dialogs and menus fade or slide in and out, as on a phone;
 - a [keyboard and a bar at the bottom](docs/usage.md#keyboard-and-bar-on-the-screen) are on the screen, so you can see how an app makes room for them. You go home and back with swipes or with buttons;
+- the screen can have [a hole or a notch](docs/usage.md#a-hole-or-a-notch-in-the-screen), as on a phone with a camera there;
 - an app that wants a photo from the camera app [gets a test picture](docs/usage.md#photos), or one that you choose;
 - on Linux the whole device goes [back to an earlier state](docs/usage.md#snapshots), or takes on that of another one;
 - on Linux a device that stands still [starts again by itself](docs/usage.md#when-something-goes-wrong).

@@ -8,6 +8,7 @@
 - [Options](#options)
 - [Frame rate](#frame-rate)
 - [Keyboard and bar on the screen](#keyboard-and-bar-on-the-screen)
+- [A hole or a notch in the screen](#a-hole-or-a-notch-in-the-screen)
 - [Photos](#photos)
 - [Rotation, full screen and keys](#rotation-full-screen-and-keys)
 - [Game mode and graphics](#game-mode-and-graphics)
@@ -193,6 +194,24 @@ With `adb`:
 The second one is the line "Keyboard on the screen" under "Device" in Settings.
 
 A television (`--tv`) has neither.
+
+## A hole or a notch in the screen
+
+Most phones have a camera where the status bar is. Settings has the choice under "Cut out of the screen", to see what an app does there:
+
+| Choice | `display_cutout` | What is there |
+|---|---|---|
+| Nothing | none | The whole screen, as it comes. The status bar is 24 dp high. |
+| Hole | hole | A round hole in the middle of the status bar, which is 40 dp high. |
+| Notch | notch | A notch 96 dp wide. The status bar is 48 dp high. |
+
+    adb shell settings put secure display_cutout notch
+
+When the device lies on its side, so does the camera: it is at the left or at the right, and the status bar has its 24 dp again.
+
+Apps are told as on Android 11. They get the place of it (`DisplayCutout`) and the height of the status bar as insets, and hear of it at once when you choose another one. An app that hides the status bar or lies on its side gets only the screen beside it and stays black there, unless it says that it can deal with it (`windowLayoutInDisplayCutoutMode`). Pictures and films of the screen show the hole or the notch in black, so that you see what it hides.
+
+What has no room beside it in the status bar is left out, such as the RAM of web pages.
 
 ## Photos
 

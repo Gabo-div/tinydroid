@@ -242,6 +242,27 @@ Back and Home.
 Apps have the whole height.
 应用可使用整个屏幕高度。
 
+Cut out of the screen
+屏幕缺口
+
+Nothing
+无
+
+Hole
+挖孔
+
+Notch
+刘海
+
+Apps have all of the screen.
+应用使用整个屏幕。
+
+For a small camera at the top. The status bar is higher.
+顶部的小摄像头。状态栏会更高。
+
+A wide one, as on older phones. The status bar is higher.
+较宽的缺口，如旧款手机。状态栏会更高。
+
 Status bar
 状态栏
 

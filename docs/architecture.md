@@ -339,6 +339,7 @@ When several activities take an intent equally well, `Pm.resolveIntent` answers 
 - `Edge.java` decides what a finger at an edge means. A swipe is taken from the window that got its beginning once it is clear, and goes home or back when the finger lets go. Fingers of the machine (`Wm.input`) and those of tools (`Wm.pass`) have one `Edge` each.
 - Both follow settings that Android has already: `show_ime_with_hard_keyboard` (`Boot.board`) and `navigation_mode` (`Boot.way`), which has -1 here for no bar.
 - Letters that come up above a key can lie higher than the keyboard, so they are not in its surface. The compositor paints them (`soft::draw`).
+- What is cut out of the screen is a setting of ours, `display_cutout` (`Boot.cut`). Everything else follows from it: how high the status bar is (`Boot.bar`, and `top` in `res.rs` for apps that read the resource), the insets, and where a window may be (`Wm.safe`, by the rules of Android's `DisplayPolicy`). The compositor paints it black above everything (`sysui::cut`).
 
 ### Notifications, printing, the start of an app
 

@@ -46,8 +46,10 @@ public final class Misc {
             if (id != 0) return Boards.info(id);
             int[] d = Sys.display();
             DisplayInfo i = sized(0, d[0], d[1], d[2]);
-            int f = Wm.footHeight();
-            i.appHeight -= f; i.smallestNominalAppHeight -= f; i.largestNominalAppHeight -= f;
+            DisplayCutout k = Boot.cut();
+            int f = Wm.footHeight(), side = k.getSafeInsetLeft() + k.getSafeInsetRight(), top = k.getSafeInsetTop();
+            i.appWidth -= side; i.appHeight -= f + top; i.smallestNominalAppHeight -= f; i.largestNominalAppWidth -= side + top; i.largestNominalAppHeight -= f + side + top;
+            i.displayCutout = k.isEmpty() ? null : k;
             i.type = android.view.Display.TYPE_INTERNAL; i.name = "Tinydroid"; i.uniqueId = "local:0"; i.address = DisplayAddress.fromPhysicalDisplayId(0);
             i.flags = android.view.Display.FLAG_SECURE | android.view.Display.FLAG_SUPPORTS_PROTECTED_BUFFERS;
             i.rotation = d[4]; i.state = android.view.Display.STATE_ON;

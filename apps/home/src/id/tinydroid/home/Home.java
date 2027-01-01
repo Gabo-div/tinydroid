@@ -48,7 +48,7 @@ public class Home extends Activity {
         root.setBackground(new Clouds(getResources().getDisplayMetrics().density));
         LinearLayout top = new LinearLayout(this);
         top.setOrientation(LinearLayout.VERTICAL);
-        top.setPadding(dp(24), dp(60), dp(24), 0);
+        top.setPadding(dp(24), dp(60), dp(24), 0); Browse.head(top);
         clock = text(68, Color.WHITE, "sans-serif-light");
         date = text(16, 0xffdbe8ff, "sans-serif");
         top.addView(clock);

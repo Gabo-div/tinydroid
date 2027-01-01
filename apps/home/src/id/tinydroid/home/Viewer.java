@@ -30,7 +30,7 @@ public class Viewer extends Activity {
         root.setBackgroundColor(pic ? 0xff0a0f1c : Color.WHITE);
         Browse.page(this, pic ? 0xff0a0f1c : Color.WHITE);
         LinearLayout head = new LinearLayout(this);
-        head.setGravity(Gravity.CENTER_VERTICAL); head.setBackgroundColor(Browse.DEEP); head.setPaddingRelative(dp(20), dp(24), dp(8), 0);
+        head.setGravity(Gravity.CENTER_VERTICAL); head.setBackgroundColor(Browse.DEEP); head.setPaddingRelative(dp(20), dp(24), dp(8), 0); Browse.head(head);
         TextView n = new TextView(this);
         n.setText(f.getName()); n.setTextColor(-1); n.setTextSize(17); n.setSingleLine(); n.setEllipsize(TextUtils.TruncateAt.MIDDLE);
         head.addView(n, new LinearLayout.LayoutParams(0, -2, 1));

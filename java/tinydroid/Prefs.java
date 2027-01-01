@@ -134,6 +134,10 @@ public final class Prefs {
     public static final int[] WAYS = { 2, 0, -1 };
     public static int way() { return Boot.way(); }
     public static void way(int n) { Settings.get().put("secure", "navigation_mode", "" + n); }
+    /** What is cut out of the screen */
+    public static final String[] CUTS = { "none", "hole", "notch" };
+    public static String cut() { String s = Settings.get().get("secure", "display_cutout"); return "hole".equals(s) || "notch".equals(s) ? s : "none"; }
+    public static void cut(String v) { Settings.get().put("secure", "display_cutout", v); }
 
     // ---- where the device is (Place) ----
     /** Languages, the best one first, with commas between them; "": those of the computer */

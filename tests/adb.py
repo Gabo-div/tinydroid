@@ -560,6 +560,24 @@ def below(d):
         x, y = (int(m[1]) + int(m[3])) // 2, (int(m[2]) + int(m[4])) // 2; d.sh(f'input tap {x} {y}'); d.eq(f'it does something: {name}', (d.until(lambda: on(key) == no, 5), on(key)), (True, no))
     d.sh(f'settings put secure {BOARD} 1; settings put secure {BAR} 2')
 
+def cutout(d):
+    """Something is cut out of the screen, as for the camera of a phone. The settings have a line for each kind, and pages of ours begin below it"""
+    dump = lambda: d.out('uiautomator dump /dev/tty'); place = lambda n: re.search(rf'text="{n}"[^>]*bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', dump()); on = lambda: d.out('settings get secure display_cutout')
+    black, head = lambda: d.picture()[2](360, 40) == (0, 0, 0), lambda: (lambda m: m and int(m[4]))(place('Settings'))
+    preferences(d); d.eq('a whole screen', (on(), black(), head()), ('none', False, 160))
+    for name, kind, deep in (('Notch', 'notch', 96), ('Hole', 'hole', 80), ('Nothing', 'none', 48)):
+        preferences(d)
+        for _ in range(8):
+            if place(name): break
+            d.sh('input swipe 360 1000 360 500 200'); time.sleep(.8)
+        m = place(name)
+        if not d.ok(f'a line for it: {name}', m, dump()): continue
+        d.sh(f'input tap {(int(m[1]) + int(m[3])) // 2} {(int(m[2]) + int(m[4])) // 2}'); d.eq(f'it does something: {name}', (d.until(lambda: on() == kind, 5), on()), (True, kind))
+        d.ok(f'one sees it: {name}', d.until(lambda: black() == (kind != 'none'), 5)); d.ok(f'the head of the page reaches below it: {name}', d.until(lambda: head() == 112 + deep, 5), head())
+    d.sh('settings put secure display_cutout notch')
+    with d.away(): pass
+    preferences(d); d.eq('it is there after a new start', (on(), bool(d.until(black, 5))), ('notch', True)); d.sh('settings delete secure display_cutout'); d.ok('and nothing is what it comes with', d.until(lambda: not black(), 5), on())
+
 def network(d):
     """Where the computer is for an app, `adb reverse` and `adb forward`"""
     import http.server, socketserver
@@ -1040,7 +1058,7 @@ def decoder():
     """core/examples/avc.rs, which makes pictures of a stream"""
     if not getattr(decoder, 'at', None): subprocess.run(['cargo', 'build', '--profile', 'quick', '-q', '-p', 'tinydroid-core', '--example', 'avc'], cwd=HERE, check=True, capture_output=True); decoder.at = f'{HERE}/target/quick/examples/avc'
     return decoder.at
-PARTS = (quiet, roomy, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, home, bar, below, windows, film, record, network, wifi, streams, tools)
+PARTS = (quiet, roomy, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, home, bar, below, cutout, windows, film, record, network, wifi, streams, tools)
 def helper():
     """tests/beside, as people get it"""
     o, src = f'{HERE}/target/beside.apk', f'{HERE}/tests/beside'

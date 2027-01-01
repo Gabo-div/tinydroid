@@ -2,10 +2,13 @@ package tinydroid;
 
 import android.app.ActivityThread;
 import android.content.res.Configuration;
+import android.graphics.Insets;
 import android.graphics.Rect;
 import android.os.Looper;
 import android.telephony.TelephonyFrameworkInitializer;
 import android.util.DisplayMetrics;
+import android.view.DisplayCutout;
+import android.view.Surface;
 import java.util.Locale;
 
 import static tinydroid.Sys.tr;
@@ -182,11 +185,26 @@ public final class Boot {
     }
     /** Does a keyboard come onto the screen, though the computer has one? (The setting that a phone has for one with keys) */
     static boolean board() { return !tv() && !"0".equals(chosen("secure", "show_ime_with_hard_keyboard")); }
-    private static int foot, way;
+    private static int foot, way, bar;
+    private static DisplayCutout cut = DisplayCutout.NO_CUTOUT;
     /** How one gets around, by Android's numbers for it: 2 with swipes, 0 with buttons in the bar at the bottom. Below 0 there is no such bar, only what the window of the computer has. */
     static int way() { config(); return way; }
     /** How high that bar is */
     static int foot() { config(); return foot; }
+    /** And the status bar: at least 24 dp, and nothing that is cut out of the screen there reaches further down. */
+    static int bar() { config(); return bar; }
+    /** What is cut out of the screen: nothing as it comes, or what a phone has there for its camera (the setting display_cutout) */
+    static DisplayCutout cut() { config(); return cut; }
+    /** It is in the middle of the upper edge of a phone that stands, so it is at a side when that one lies. Phones do not turn so far that it would be below. */
+    private static DisplayCutout cut(boolean hole, int w, int h, int dpi, int turn) {
+        int far = ((hole ? 40 : 48) * dpi + 80) / 160, half = ((hole ? 16 : 48) * dpi + 80) / 160;
+        switch (turn) {
+            case Surface.ROTATION_0: return new DisplayCutout(Insets.of(0, far, 0, 0), null, new Rect(w / 2 - half, 0, w / 2 + half, far), null, null);
+            case Surface.ROTATION_90: return new DisplayCutout(Insets.of(far, 0, 0, 0), new Rect(0, h / 2 - half, far, h / 2 + half), null, null, null);
+            case Surface.ROTATION_270: return new DisplayCutout(Insets.of(0, 0, far, 0), null, null, new Rect(w - far, h / 2 - half, w, h / 2 + half), null);
+            default: return DisplayCutout.NO_CUTOUT;
+        }
+    }
     static Configuration config() {
         if (cfg != null) return cfg;
         int[] d = Sys.display();
@@ -197,9 +215,15 @@ public final class Boot {
         way = tv() || n != null && n.startsWith("-") ? -1 : "0".equals(n) ? 0 : 2;
         foot = way < 0 ? 0 : ((way == 0 ? 48 : 16) * d[2] + 80) / 160;
         Sys.host("way " + way);
+        String k = tv() ? null : chosen("secure", "display_cutout");
+        boolean hole = "hole".equals(k);
+        cut = hole || "notch".equals(k) ? cut(hole, d[0], d[1], d[2], d[4]) : DisplayCutout.NO_CUTOUT;
+        bar = Math.max(24 * d[2] / 160, cut.getSafeInsetTop());
+        Rect r = cut.isBoundsEmpty() ? null : cut.getBoundingRects().get(0), safe = cut.getSafeInsets();
+        Sys.host("cut " + (r == null ? "" : r.left + " " + r.top + " " + r.right + " " + r.bottom + (hole ? " 1" : " 0")));
         c.densityDpi = d[2];
-        c.screenWidthDp = c.compatScreenWidthDp = d[0] * 160 / d[2];
-        c.screenHeightDp = c.compatScreenHeightDp = (d[1] - Wm.barHeight() - foot) * 160 / d[2];
+        c.screenWidthDp = c.compatScreenWidthDp = (d[0] - safe.left - safe.right) * 160 / d[2];
+        c.screenHeightDp = c.compatScreenHeightDp = (d[1] - bar - foot) * 160 / d[2];
         c.smallestScreenWidthDp = c.compatSmallestScreenWidthDp = Math.min(d[0], d[1]) * 160 / d[2];
         c.orientation = d[0] <= d[1] ? Configuration.ORIENTATION_PORTRAIT : Configuration.ORIENTATION_LANDSCAPE;
         c.screenLayout = Configuration.reduceScreenLayout(Configuration.resetScreenLayout(0), Math.max(d[0], d[1]) * 160 / d[2], Math.min(d[0], d[1]) * 160 / d[2]);
@@ -214,7 +238,7 @@ public final class Boot {
         c.uiMode = (tv() ? Configuration.UI_MODE_TYPE_TELEVISION : Configuration.UI_MODE_TYPE_NORMAL) | (dark() ? Configuration.UI_MODE_NIGHT_YES : Configuration.UI_MODE_NIGHT_NO);
         c.setLocales(locales);
         c.windowConfiguration.setBounds(new Rect(0, 0, d[0], d[1]));
-        c.windowConfiguration.setAppBounds(new Rect(0, 0, d[0], d[1] - foot));
+        c.windowConfiguration.setAppBounds(new Rect(safe.left, safe.top, d[0] - safe.right, d[1] - foot));
         c.windowConfiguration.setWindowingMode(1);
         c.windowConfiguration.setActivityType(1);
         c.windowConfiguration.setRotation(d[4]);

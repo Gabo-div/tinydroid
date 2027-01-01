@@ -242,6 +242,27 @@ Kembali dan Beranda.
 Apps have the whole height.
 Aplikasi memakai seluruh tinggi layar.
 
+Cut out of the screen
+Terpotong dari layar
+
+Nothing
+Tidak ada
+
+Hole
+Lubang
+
+Notch
+Poni
+
+Apps have all of the screen.
+Aplikasi mendapat seluruh layar.
+
+For a small camera at the top. The status bar is higher.
+Untuk kamera kecil di bagian atas. Bilah status menjadi lebih tinggi.
+
+A wide one, as on older phones. The status bar is higher.
+Yang lebar, seperti pada ponsel lama. Bilah status menjadi lebih tinggi.
+
 Status bar
 Bilah status
 

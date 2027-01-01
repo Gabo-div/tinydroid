@@ -149,6 +149,38 @@ public class Instrument extends Instrumentation {
             runOnMainSync(() -> a.getWindow().setNavigationBarContrastEnforced(false)); Fingers.until(() -> look.call().equals("dark on the page"), "the page behind them"); runOnMainSync(() -> { a.v.setSystemUiVisibility(0); a.getWindow().setNavigationBarContrastEnforced(true); }); Fingers.until(() -> look.call().equals("light on dark"), "light ones again");
             shell(way + 2); Fingers.until(() -> look.call().endsWith("the page"), "a bar that one sees through");
         });
+        String cut = "settings put secure display_cutout ";
+        test("a screen that something is cut out of", () -> {
+            Behind a = f[0]; View v = a.v; Point p = new Point(), q = new Point(); Display d = a.getWindowManager().getDefaultDisplay(); d.getRealSize(p); int foot = a.dp(16), dpi = a.getResources().getDisplayMetrics().densityDpi;
+            for (String k : new String[] { "hole", "notch", "none" }) {
+                int far = a.dp(k.equals("hole") ? 40 : k.equals("notch") ? 48 : 0), half = a.dp(k.equals("hole") ? 16 : 48), bar = Math.max(far, a.dp(24)); shell(cut + k); Fingers.until(() -> a.told.getInsets(WindowInsets.Type.statusBars()).top == bar, "a bar of " + bar); waitForIdleSync();
+                // the page goes on behind it, and knows where it is
+                WindowInsets i = v.getRootWindowInsets(); DisplayCutout c = i.getDisplayCutout(); eq(v.getHeight(), p.y); eq(i.getInsets(WindowInsets.Type.displayCutout()), Insets.of(0, far, 0, 0)); eq(i.getStableInsetTop(), bar); eq(c == null, far == 0); eq(d.getCutout(), c);
+                if (c != null) { eq(c.getSafeInsetTop(), far); eq(c.getBoundingRects(), Arrays.asList(new Rect(p.x / 2 - half, 0, p.x / 2 + half, far))); }
+                runOnMainSync(() -> d.getSize(q)); eq(q.y, p.y - foot - far); android.content.res.Resources s = a.getResources(); eq(s.getDimensionPixelSize(a.own("status_bar_height", "dimen")), bar); eq(s.getConfiguration().screenHeightDp, (p.y - bar - foot) * 160 / dpi);
+                // nobody can see anything there
+                eq(getUiAutomation().takeScreenshot().getPixel(p.x / 2, a.dp(20)) == 0xff000000, far > 0);
+            }
+            eq(a.isDestroyed(), false);
+        });
+        test("who may draw beside it", () -> {
+            Behind a = f[0]; View v = a.v; Window w = a.getWindow(); Point p = new Point(); a.getWindowManager().getDefaultDisplay().getRealSize(p); int far = a.dp(48), bar = a.dp(24); int[] at = new int[2]; shell(cut + "notch"); Fingers.until(() -> a.told.getInsets(WindowInsets.Type.displayCutout()).top == far, "a notch");
+            Callable<String> place = () -> { runOnMainSync(() -> v.getLocationOnScreen(at)); return at[0] + " " + at[1] + " " + v.getWidth() + " " + v.getHeight(); }; Callable<Insets> covered = () -> v.getRootWindowInsets().getInsets(WindowInsets.Type.statusBars() | WindowInsets.Type.displayCutout());
+            java.util.function.IntConsumer mode = m -> runOnMainSync(() -> { WindowManager.LayoutParams x = w.getAttributes(); x.layoutInDisplayCutoutMode = m; w.setAttributes(x); }); int plain = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_DEFAULT, edges = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES, never = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_NEVER;
+            String all = "0 0 " + p.x + " " + p.y, below = "0 " + far + " " + p.x + " " + (p.y - far); eq(place.call(), all);
+            mode.accept(never); Fingers.until(() -> place.call().equals(below), "the part below it"); eq(covered.call(), Insets.NONE); mode.accept(plain); Fingers.until(() -> place.call().equals(all), "all of it");
+            // without the bar there is no reason to be there, except for who says so
+            runOnMainSync(() -> w.addFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)); Fingers.until(() -> place.call().equals(below), "the part below it, without a bar"); eq(covered.call(), Insets.NONE);
+            mode.accept(edges); Fingers.until(() -> place.call().equals(all), "all of it, without a bar"); eq(covered.call(), Insets.of(0, far, 0, 0)); eq(v.getRootWindowInsets().getInsets(WindowInsets.Type.statusBars()), Insets.NONE);
+            // the device lies: it is at the left, or at the right
+            for (int k : new int[] { 1, 3 }) {
+                boolean left = k == 1; shell("settings put system user_rotation " + k); mode.accept(edges); String wide = "0 0 " + p.y + " " + p.x, beside = (left ? far : 0) + " 0 " + (p.y - far) + " " + p.x; Insets side = Insets.of(left ? far : 0, 0, left ? 0 : far, 0);
+                Fingers.until(() -> place.call().equals(wide) && covered.call().equals(side), "the side " + k); eq(v.getRootWindowInsets().getDisplayCutout().getBoundingRects(), Arrays.asList(new Rect(left ? 0 : p.y - far, p.x / 2 - far, left ? far : p.y, p.x / 2 + far))); eq(getUiAutomation().takeScreenshot().getPixel(left ? 20 : p.y - 20, p.x / 2), 0xff000000);
+                mode.accept(plain); Fingers.until(() -> place.call().equals(beside), "what lies beside it " + k); eq(covered.call(), Insets.NONE);
+            }
+            runOnMainSync(() -> w.clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN)); Fingers.until(() -> covered.call().equals(Insets.of(0, bar, 0, 0)), "the bar of a device that lies"); eq(v.getWidth(), p.y - far);
+            shell("settings put system user_rotation 0"); shell(cut + "none"); Fingers.until(() -> place.call().equals(all) && covered.call().equals(Insets.of(0, bar, 0, 0)), "as it was");
+        });
         Bundle b = new Bundle(); b.putString(REPORT_KEY_STREAMRESULT, "\n" + good + " ok, " + bad + " failed"); finish(Activity.RESULT_OK, b);
     }
 }

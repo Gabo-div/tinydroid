@@ -31,7 +31,7 @@ public final class Place extends Activity implements LocalePickerWithRegion.Loca
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL); root.setBackgroundColor(-1);
         TextView title = text(tr("Language and time"), 20, -1);
-        title.setGravity(Gravity.CENTER_VERTICAL); title.setBackgroundColor(Browse.DEEP); title.setPaddingRelative(dp(20), dp(24), dp(20), 0);
+        title.setGravity(Gravity.CENTER_VERTICAL); title.setBackgroundColor(Browse.DEEP); title.setPaddingRelative(dp(20), dp(24), dp(20), 0); Browse.head(title);
         root.addView(title, new LinearLayout.LayoutParams(-1, dp(80)));
         page = new LinearLayout(this); page.setOrientation(LinearLayout.VERTICAL);
         search = new EditText(this); search.setHint(tr("Search languages")); search.setSingleLine();

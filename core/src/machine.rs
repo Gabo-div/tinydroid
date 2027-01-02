@@ -55,13 +55,15 @@ impl Drop for Only { fn drop(&mut self) { THERE.store(false, std::sync::atomic::
 /// Decides when memory goes back to the system. Pages of files are dropped as soon as the device
 /// is quiet or over its budget: the next access brings back only what is really used.
 #[derive(Default)]
-struct Keeper { /* the most so far, for TINYDROID_PEAK */ #[cfg(feature = "trace")] high: u64, /* when what is packed may be made smaller again while something moves */ squeezed: u64, /* when the log hears next what the memory is made of, and how often it has */ note: u64, notes: u32, /* when the last step ended */ out: u64, /* when somebody last looked whether the app takes its inputs; it does (0), has not for `MUTE` (1), or twice that (2) */ heard: u64, mute: u8, /* times the device stood still, as far as the log has heard of them */ stalls: u32, /* when the first picture was there, or 0 */ shown: u64, /* since when the app has needed more than there is, when it was told, and the least that it has had since */ short: u64, told: u64, least: u64, /* pages of files after they were given back the last time */ files: u64, /* giving them back goes on with the next look: thoroughly, how many there were at its begin, and the time that it has taken */ going: Option<(bool, u64, u64)>, checked: u64, /* until when journals may wait for a pause */ owed: u64, /* the last full collection */ full: u64, quiet: u64, cold: u64, last: u64, deep: u64, cost: u64, mark: u64, budget: u64, alloc: u64, /* how long the device worked, and how long the hands went round, since they last had seen everything at rest */ work: u64, round: u64, /* how much of the work there had been when they set out */ since: u64, step: u64, /* time that packing may take now */ credit: i64, /* since when it has been far over the budget */ burst: u64, /* it was over the budget at the last look */ over: bool, pub count: u32, pub ns: u64, pub peak: u64 }
+struct Keeper { /* the most so far, for TINYDROID_PEAK */ #[cfg(feature = "trace")] high: u64, /* when what is packed may be made smaller again while something moves */ squeezed: u64, /* when the log hears next what the memory is made of, and how often it has */ note: u64, notes: u32, /* when the last step ended */ out: u64, /* when somebody last looked whether the app takes its inputs; it does (0), has not for `MUTE` (1), or twice that (2) */ heard: u64, mute: u8, /* times the device stood still, as far as the log has heard of them */ stalls: u32, /* when the first picture was there, or 0 */ shown: u64, /* since when the app has needed more than there is, when it was told, and the least that it has had since */ short: u64, told: u64, least: u64, /* pages of files after they were given back the last time */ files: u64, /* giving them back goes on with the next look: thoroughly, how many there were at its begin, and the time that it has taken */ going: Option<(bool, u64, u64)>, checked: u64, /* until when journals may wait for a pause */ owed: u64, /* the last full collection */ full: u64, quiet: u64, cold: u64, last: u64, deep: u64, cost: u64, mark: u64, budget: u64, alloc: u64, /* how long the device worked, and how long the hands went round, since they last had seen everything at rest */ work: u64, round: u64, /* how much of the work there had been when they set out */ since: u64, step: u64, /* for so long the hands may go where there is plenty of room, and the processor time of the device when it was last counted for that */ earned: u64, spent: u64, /* time that packing may take now */ credit: i64, /* since when it has been far over the budget */ burst: u64, /* it was over the budget at the last look */ over: bool, pub count: u32, pub ns: u64, pub peak: u64 }
 const MS: u64 = 1_000_000;
 /// File pages (KiB) that may come back before an app over the budget loses them again.
 const SLACK: u64 = 3 << 10;
 /// And if it is not over the budget: most of them were needed once. Dropping them takes a millisecond, and so does getting
 /// back what is used all the time.
 const EASY: u64 = 6 << 10;
+/// And where there is plenty of room. What has less than that altogether is left alone there
+const LOTS: u64 = 32 << 10;
 /// An app that starts for the first time may unpack a hundred megabytes of its own and write them out a few seconds later. All of that is in use: what
 /// is packed comes back at once, and it takes a quarter longer for a tenth less. So what is far over the budget may be so for this long, and what grows
 /// while several hands compute, too.
@@ -70,6 +72,12 @@ const BURST: u64 = 8000 * MS;
 const OPEN: u64 = 10_000 * MS;
 /// Once round in this time go the hands where an app takes half as much again as there is for it, while nobody touches it. They may cost more then, too (host/src/cold.rs)
 pub const FAR: u64 = 100 * MS;
+/// And in this time where there is plenty of room. There the hands do not go with the clock but with the work of the processor, so what the last touch needed is still there for the next
+/// one, however long that takes to come. Only what an app has taken to open goes at once: they have `MOST` when it is open, and never more.
+pub const CALM: u64 = 10_000 * MS;
+const MOST: u64 = 25_000 * MS;
+/// As far as that they go at a time there, even if they have stood still for a while
+pub const STEP: u64 = 200 * MS;
 /// While an app opens, before anybody has touched it, it reads files as it never does again. So many of their pages (KiB) may come before they are dropped, and so many may
 /// stay when the first picture is there. Most of them are needed once, and it takes less than a millisecond.
 const OPENS: u64 = 8 << 10;
@@ -116,7 +124,7 @@ impl Keeper {
             vm.log(5, "tinydroid", &s);
         }
         // memory that went by itself is not allowed to come back as pages of files, unless there is a lot of it and the budget is not nearly reached
-        (self.mark, self.files) = if vm.roomy() && (self.budget == 0 || rss + (28 << 10) < self.budget) { (rss, files) } else { (self.mark.min(rss), self.files.min(files)) };
+        (self.mark, self.files) = if vm.roomy() && (self.budget == 0 || rss + (28 << 10) < self.budget) { if self.shown == 0 || now < self.shown + OPEN { (rss, 0) } else { (rss, self.files.min(files)) } } else { (self.mark.min(rss), self.files.min(files)) };
         let quiet = if self.quiet != 0 { now - self.quiet } else { 0 };
         // a list has come to rest: what would soon stop the next movement is done now
         let (used, live) = (vm.heap.used_bytes(), vm.heap.live_after_full);
@@ -140,8 +148,11 @@ impl Keeper {
         vm.full = b != 0 && own + (24 << 10) > b;
         // (what an app needed to open lies around when it is open, and until somebody touches it for the first time nobody waits for any of that, not even if a sign turns
         // all the time because it waits for its server)
-        let watched = vm.ext.fw.pulse.alone(now) && self.shown != 0 && now > self.shown + OPEN;
-        let round = if vm.ext.fw.plenty && (b == 0 || own + (28 << 10) < b) { 0 } else if watched && b != 0 && own > b + b / 2 { FAR } else { MS * if b != 0 && own + (4 << 10) > b { 125 } else if own + (12 << 10) > b { 250 } else if own + (20 << 10) > b { 1000 } else if own + (28 << 10) > b { 2500 } else if quiet > 0 { if vm.ext.fw.pulse.hand == 0 { 1500 } else { 3000 } } else if own > b / 2 { 6000 } else if untouched && self.shown != 0 && now > self.shown + WAITS { 3000 } else { 0 } };
+        let opened = self.shown != 0 && now > self.shown + OPEN;
+        let calm = vm.ext.fw.plenty && (b == 0 || own + (28 << 10) < b);
+        if calm { let spent = vm.host.spent(); self.earned = if opened { (self.earned + spent.saturating_sub(self.spent)).min(MOST) } else { MOST }; self.spent = spent; }
+        let watched = vm.ext.fw.pulse.alone(now) && opened;
+        let round = if calm { if !opened || own < LOTS || self.earned < STEP { 0 } else { CALM } } else if watched && b != 0 && own > b + b / 2 { FAR } else { MS * if b != 0 && own + (4 << 10) > b { 125 } else if own + (12 << 10) > b { 250 } else if own + (20 << 10) > b { 1000 } else if own + (28 << 10) > b { 2500 } else if quiet > 0 { if vm.ext.fw.pulse.hand == 0 { 1500 } else { 3000 } } else if own > b / 2 { 6000 } else if untouched && self.shown != 0 && now > self.shown + WAITS { 3000 } else { 0 } };
         // Somebody reads: the next touch needs all of that again, and he would wait for a thousand pages or two. What an app has at most it has while something moves
         let reads = quiet > 0 && vm.ext.fw.pulse.hand != 0 && now < vm.ext.fw.pulse.hand + READING;
         // A small app does not have so many pages that anybody would wait for them, and somebody who scrolls for a minute never lets four seconds pass: the hands go round,
@@ -149,14 +160,15 @@ impl Keeper {
         let small = reads && own < b / 3;
         // At rest once is enough. A clock that moves on or a number that is shown again does not make all of that necessary
         // once more, only real work does.
-        let rest = quiet > 0 && self.work > 40 * MS;
+        let rest = quiet > 0 && if calm { round != 0 } else { self.work > 40 * MS };
         // The pauses in between do not count: what was used after them has to become cold first. What has just come back is let go in the third round.
         if self.work > self.since + 40 * MS { (self.since, self.round) = (self.work, 0); }
-        if rest && !reads { self.round += (now - self.step).min(100 * MS); if self.round > (round * 4).clamp(1500 * MS, 10_000 * MS) { (self.work, self.round, self.since) = (0, 0, 0); } }
+        if rest && !reads && !calm { self.round += (now - self.step).min(100 * MS); if self.round > (round * 4).clamp(1500 * MS, 10_000 * MS) { (self.work, self.round, self.since) = (0, 0, 0); } }
         // The app comes first: only so much of the time goes into this, a sixteenth as long as there is room, a third when
         // there is none left. At rest nobody waits. What a step took too long the next ones do without.
         let share = if quiet > 0 { 2 } else if own > b { 3 } else if own + (4 << 10) > b { 8 } else { 16 };
         self.credit = (self.credit + ((now - self.step).min(200 * MS) / share) as i64).min(20 * MS as i64);
+        let since = now - self.step;
         self.step = now;
         let many = crate::hands::many();
         if self.burst != 0 { if own < b + b / 4 && !many { self.burst = 0; } } else if b != 0 && (own > b + b / 2 || many && own + (8 << 10) > b) {
@@ -166,7 +178,8 @@ impl Keeper {
         let burst = self.burst != 0 && now < self.burst + BURST && quiet == 0;
         // while the kernel fills memory for a thread on another hand nobody may lock it
         if round != 0 && !burst && (!reads || small) && (quiet == 0 || rest) && self.credit > 0 && crate::hands::near() {
-            vm.cool(now, round, rest && !reads, most);
+            vm.cool(now, round, rest && !reads && !calm, most);
+            if calm { self.earned = self.earned.saturating_sub(since.min(STEP)); }
             let took = vm.host.now() - now;
             self.cold += took;
             vm.ext.fw.held.kept(took, "locking");
@@ -195,9 +208,9 @@ impl Keeper {
         // to be quicker. Once a minute, because it has to make all of that again, and sooner if it has taken a lot since.
         // Not while somebody scrolls: apps drop the pictures then that are about to be seen. What moves by itself is a reason to wait only while the app opens: in a feed with videos one always plays.
         self.least = self.least.min(own);
-        let calm = !busy || watched;
+        let still = !busy || watched;
         let again = self.told == 0 || now > self.told + 60_000 * MS || now > self.told + 20_000 * MS && own > self.least + (32 << 10);
-        if b == 0 || own < b { self.short = now; } else if calm && again && now > self.short + 3000 * MS {
+        if b == 0 || own < b { self.short = now; } else if still && again && now > self.short + 3000 * MS {
             (self.told, self.least) = (now, own);
             vm.log(4, "tinydroid", &format!("memory is short, {} MB: the app is asked to let go of what it keeps", own >> 10));
             tell(vm, "Ltinydroid/Am;", "shortage(Ljava/lang/String;)V", "15");
@@ -206,7 +219,9 @@ impl Keeper {
         // it is to be an eighth less than the budget. Above it more of the time is worth it: an app that has just begun touches as much as it can.
         // Something that moves for ever must not keep it all: then it goes now and then, the less often the more of it comes back.
         let slow = busy && vm.ext.fw.pulse.alone(now) && rss > b - b / 8 && now > self.last + (files.saturating_sub(self.files) / 4 * 2000 * 400).max(3000 * MS);
-        if rss != 0 && (!busy || slow || opens || self.cost.max(2 * MS) < room / 2 || self.over && now > self.last + (self.cost * 25).clamp(250 * MS, 1000 * MS)) && (idle || opens || rss > b - b / 8 && rss > self.mark + SLACK && now > self.last + self.cost * if rss > b { 8 } else { 25 } || files > self.files + EASY && now > self.last + (self.cost * 200).max(1000 * MS)) {
+        // Where there is plenty of room that is not worth looking for it all the time, but an app that has just opened has most of its files there for nothing
+        if calm { if opened && !busy && files > self.files + LOTS && now > self.last + 30_000 * MS && self.going.is_none() { self.going = Some((false, files, 0)); } }
+        else if rss != 0 && (!busy || slow || opens || self.cost.max(2 * MS) < room / 2 || self.over && now > self.last + (self.cost * 25).clamp(250 * MS, 1000 * MS)) && (idle || opens || rss > b - b / 8 && rss > self.mark + SLACK && now > self.last + self.cost * if rss > b { 8 } else { 25 } || files > self.files + EASY && now > self.last + (self.cost * 200).max(1000 * MS)) {
             if self.going.is_none() { self.going = Some(((idle || now > self.deep + 2000 * MS && !busy) && crate::hands::alone(), files, 0)); }
         }
         // At rest, too, a finger can come at any moment: nobody is to wait for this longer than for the packer

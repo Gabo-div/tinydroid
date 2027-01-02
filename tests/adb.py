@@ -226,12 +226,21 @@ def hands(d):
     d.sh('input keyevent HOME'); d.says('a command between two apps', 0, '^Starting: ', 'shell', f'am start -n {REL}/id.tinydroid.dev.Main'); d.ok('and it is done', d.front(REL), d.out('dumpsys window'))
     d.says('monkey that only opens an app', 0, '^Events injected: 1$', 'shell', f'monkey -p {DEV} -c android.intent.category.LAUNCHER 1'); d.ok('and it is there', d.front(DEV), d.out('dumpsys window')); d.eq('a picture', d.picture()[:2], (720, 1280))
 def roomy(d):
-    """A device that may take a lot of memory does not save any: what an app has stays there while nobody touches it, and it sees a phone that has enough"""
+    """A device that may take a lot of memory is in no hurry to save any: what an app has just opened with stays there at first, and it sees a phone that has enough"""
     def rests(): d.open(DEV); time.sleep(6); return int(re.search(r'([\d,]+)K: \S+ \(pid 4321\)', d.out('dumpsys meminfo'))[1].replace(',', '')) >> 10
     sees = 'getprop ro.config.low_ram; getprop dalvik.vm.heapgrowthlimit; head -1 /proc/meminfo'; saves, small = rests(), d.out(sees).split()
     with d.away():
         for mb in '1024', '0':
             d.go('--budget', mb); has = rests(); d.ok(f'--budget {mb}: at rest it keeps what it has', has > 1.5 * saves, (has, saves)); d.eq(f'--budget {mb}: the phone that apps see', (d.out(sees).split(), small), (['false', '256m', 'MemTotal:', '4194304', 'kB'], ['true', '64m', 'MemTotal:', '524288', 'kB']))
+            d.p.terminate(); d.p.wait()
+def calm(d):
+    """But what nobody has touched for a while is packed there, too, and all of it is as it was when somebody needs it again"""
+    took = lambda: int(re.search(r'([\d,]+)K: \S+ \(pid 4321\)', d.out('dumpsys meminfo'))[1].replace(',', '')) >> 10
+    with d.away():
+        for mb in '1024', '0':
+            d.go('--budget', mb); d.open(DEV, '--es do keeps --ei mb 80'); m = d.hears(f'--budget {mb}: an app that keeps 80 MB', r'^keeps (-?\d+)$'); has = took()
+            d.ok(f'--budget {mb}: what nobody needs gets smaller', d.until(lambda: took() * 2 < has, 45), (has, took()))
+            d.sh(f'am start -n {DEV}/id.tinydroid.dev.Main --es do counts'); d.hears(f'--budget {mb}: and all of it is as it was', f'^counts {m and m[1]}$'); d.sh('input tap 200 200'); d.hears(f'--budget {mb}: the app goes on', '^pressed 1$')
             d.p.terminate(); d.p.wait()
 def scripts(d):
     """The commands of --script"""
@@ -1064,7 +1073,7 @@ def decoder():
     """core/examples/avc.rs, which makes pictures of a stream"""
     if not getattr(decoder, 'at', None): subprocess.run(['cargo', 'build', '--profile', 'quick', '-q', '-p', 'tinydroid-core', '--example', 'avc'], cwd=HERE, check=True, capture_output=True); decoder.at = f'{HERE}/target/quick/examples/avc'
     return decoder.at
-PARTS = (quiet, roomy, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, home, bar, below, cutout, windows, film, record, network, wifi, streams, tools)
+PARTS = (quiet, roomy, calm, hands, scripts, instrument, beside, shell, change, aside, installer, pictures, named, looks, home, bar, below, cutout, windows, film, record, network, wifi, streams, tools)
 def helper():
     """tests/beside, as people get it"""
     o, src = f'{HERE}/target/beside.apk', f'{HERE}/tests/beside'

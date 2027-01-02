@@ -264,7 +264,7 @@ Caches of apps stay in memory and are not written to the disk. Everything else i
 
 An app that needs more than its budget of memory gets it. It is only asked to give back caches, as on a phone that is short of memory.
 
-On a computer with memory to spare a device can be quicker. With `--budget 256` or more, or 0 for no limit, native code is translated sooner and more of it is kept, nothing is packed or released until the budget is nearly used up, and apps see a phone with 4 GB. A large app made with React Native opened in 2.4 instead of 3.5 seconds, with 5 instead of 8 seconds of work for the processor, and took 158 instead of 125 MB at its highest moment.
+On a computer with memory to spare a device can be quicker. With `--budget 256` or more, or 0 for no limit, native code is translated sooner and more of it is kept, memory is packed only where nobody has to wait for it, and apps see a phone with 4 GB. A large app made with React Native opened in 2.4 instead of 3.5 seconds, with 5 instead of 8 seconds of work for the processor, and took 158 instead of 125 MB at its highest moment.
 
 ## Snapshots
 

@@ -55,8 +55,11 @@ const FLAGS: u8 = RO | FILE | MINE;
 /// Pages of the heaps and of big blocks, which are never read-only by themselves: lent. Nobody wrote to them so far, and they are
 /// still in the store.
 const COPY: u8 = RO;
-/// So many of them may be there at the same time.
+/// So many of them may be there at the same time, and so many where there is plenty of room: whoever goes through all that an app has comes to the same page more than once.
 const OUT: usize = 2048;
+const LOTS: usize = 8 * OUT;
+/// There they stay for so long at least (ns), and not only until the next step
+const STAYS: u64 = 1_000_000_000;
 /// So long may one step pack: half of the time between two pictures. What is left has to wait for the next one.
 const DOSE: std::time::Duration = std::time::Duration::from_millis(8);
 /// So many pages are remembered that were needed when a rest ended.
@@ -70,6 +73,9 @@ const WAIT: u64 = 300_000_000;
 const LEARN: u64 = 400_000_000;
 /// Neighbours that come back with one call
 const ROW: usize = 16;
+/// It is a rush when somebody comes back more often than that in such a time (ns)
+const CROWD: u32 = 200;
+const RUSH: u64 = 20_000_000;
 const GUEST: usize = 2 * RANGE;
 /// Can page i be lent?
 #[inline(always)]
@@ -77,6 +83,9 @@ fn lends(i: usize) -> bool { !matches!(i / RANGE, 2 | 4) }
 /// What a fault costs besides what is done about it: the way into the kernel, to us, and back. Measured (`price`): a page that was only
 /// locked is back after about 4 us, one that was packed after 12 to 17, and its lock makes others wait: with four threads at once three to four times as long
 const FAULT: u64 = 4_000;
+/// What it costs altogether (ns) that a page was packed for nothing, and that one was lent
+const BACK: u64 = 50_000;
+const LOAN: u64 = 12_000;
 /// Pages that do not get smaller than this stay as they are.
 const MOST: usize = 2944;
 
@@ -224,9 +233,10 @@ struct Cold {
     store: Store,
     count: Count,
     odd: (usize, i32, u32),
+    rush: (u64, u32, bool), // since when somebody counts who comes back, how many that were, and whether it is a rush
     redo: usize, // the next page of the Java heap that may have been packed before there was a dictionary; usize::MAX: none, or there is no dictionary yet
     third: usize, old: bool, wait: u64, born: std::time::Instant, work: *mut u8, // where `press` is on its way round, whether it has met something on it that will be old enough some time, when it is to look again; memory it works with
-    out: [u32; OUT], lent: usize, tail: usize, mark: usize, // the pages that are lent, how many there were, how many of them are back, and how many there were a step ago
+    out: *mut u32, most: usize, lent: usize, tail: usize, mark: usize, marked: u64, // the pages that are lent, how many of them there is room for, how many there were, how many of them are back, how many there were a step ago, and when that was
     here: [u32; RANGES], was: [u32; RANGES], // pages in memory that the first hand has met on its way round so far, and those of the last one
     eager: [(usize, usize, u64); 16], // blocks that go first: from which page on, how many are left, and from when on (`clock`)
     woke: [u32; WOKE], wokes: usize, learn: u64, wakes: u32, due: [u32; WOKE], dues: (usize, usize), due_at: u64, // what was needed when the last rest ended, until when that is written down (0: it is not), and how many rests there were; what was needed the last time, which part of that has not come back yet, and when the next ones do
@@ -320,6 +330,7 @@ impl Cold {
         }
         let p = if f & RO != 0 { 1 } else { 3 };
         let heat = if SCAN.load(Ordering::Relaxed) { 0 } else { HEAT };
+        if heat != 0 && *s & 3 != OPEN { self.hurry(); }
         if self.learn != 0 && *s & 3 != OPEN && heat != 0 && f & FILE == 0 && self.wokes < WOKE { self.again(i); }
         match *s & 3 {
             OPEN => {
@@ -342,7 +353,7 @@ impl Cold {
                 self.pain += FAULT;
                 // what follows was locked with it and is often needed next; it stays under watch
                 let mut n = 1;
-                while n < 8 && (i + n) % RANGE != 0 && i % RANGE + n < self.n[i / RANGE] && *s.add(n) & !HOT == f | LOCKED { *s.add(n) = f | OPEN; n += 1; }
+                while n < if self.rush.2 { 64 } else { 8 } && (i + n) % RANGE != 0 && i % RANGE + n < self.n[i / RANGE] && *s.add(n) & !HOT == f | LOCKED { *s.add(n) = f | OPEN; n += 1; }
                 if !page::protect(self.addr(i), n * PAGE, p) { for k in 0..n { if !page::protect(self.addr(i + k), PAGE, p) && k == 0 { page::die("cold memory: cannot open pages\n"); } } }
                 *s = f | ((*s & HOT) + if heat != 0 { self.warm } else { 0 }).min(HOTTEST) | OPEN;
                 self.count.faults += 1;
@@ -353,16 +364,17 @@ impl Cold {
                 self.count.faults += 1;
             }
             // Pages of a picture come back with their neighbours: whoever reads it or writes the next one there needs them, too, and a fault costs ten times as much as what is in the page
-            _ if heat != 0 && self.frame(i).is_some_and(|k| self.frames[k].picture) => {
+            _ if heat != 0 && self.beside(i).is_some() => {
                 let t = std::time::Instant::now();
-                let k = self.frame(i).unwrap();
-                let (from, to) = (self.frames[k].i, self.frames[k].i + self.frames[k].n);
+                let (from, to, hot) = self.beside(i).unwrap();
                 let (mut a, mut e) = (i, i + 1);
                 while a > from && a % ROW != 0 && *self.st.add(a - 1) & (FLAGS | 3) == f | PACKED { a -= 1; }
                 while e < to && e % ROW != 0 && *self.st.add(e) & (FLAGS | 3) == f | PACKED { e += 1; }
-                self.bring(a, e - a, 3);
-                for j in a..e { *self.st.add(j) = f | HOTTEST | OPEN; }
-                self.count.unpacked += (e - a) as u64;
+                if hot == 0 && lends(i) && *s & HOT == 0 && BLIND.load(Ordering::SeqCst) == 0 { self.lend(a, e - a, i); } else {
+                    self.bring(a, e - a, p);
+                    for j in a..e { *self.st.add(j) = f | if j == i { hot.max(self.warm + HEAT) } else { hot } | OPEN; }
+                    self.count.unpacked += (e - a) as u64;
+                }
                 self.pain += FAULT + t.elapsed().as_nanos() as u64;
             }
             _ => {
@@ -380,9 +392,7 @@ impl Cold {
                     // who comes again within three rounds needs it; the collector does not count
                     *s = f | COPY | if heat == 0 { *s & HOT } else { self.warm } | OPEN;
                     if heat == 0 { self.count.scanned += 1; } else { self.count.lent += 1; }
-                    if self.lent - self.tail >= OUT { self.collect(self.tail + 1); }
-                    self.out[self.lent % OUT] = i as u32;
-                    self.lent += 1;
+                    self.gives(i);
                     let took = FAULT + t.elapsed().as_nanos() as u64;
                     self.pain += took;
                     if heat == 0 { self.swept += took; }
@@ -400,6 +410,18 @@ impl Cold {
         true
     }
     fn frame(&self, i: usize) -> Option<usize> { if i / RANGE != 3 { return None; } self.frames.iter().position(|f| f.n != 0 && i >= f.i && i - f.i < f.n) }
+    /// Somebody needs page i, which is packed: between which pages do its neighbours come along, and how hot are they then? Those of a picture do, and in a rush those of its row
+    unsafe fn beside(&self, i: usize) -> Option<(usize, usize, u8)> {
+        if let Some(k) = self.frame(i).filter(|k| self.frames[*k].picture) { let f = self.frames[k]; return Some((f.i, f.i + f.n, HOTTEST)); }
+        self.rush.2.then_some((i - i % ROW, i - i % RANGE + self.n[i / RANGE], 0))
+    }
+    /// Somebody has come back for a page. Where there is plenty of room: does somebody go through all that an app has, as the collector of its scripts does? Nobody else needs so many
+    /// pages in so short a time.
+    fn hurry(&mut self) {
+        if !CALM.load(Ordering::Relaxed) { self.rush.2 = false; return; }
+        let (t, r) = (self.clock(), self.rush);
+        if t > r.0 + RUSH { self.rush = (t, 1, r.2 && r.1 > CROWD / 4 && t < r.0 + 2 * RUSH); } else { self.rush.1 += 1; self.rush.2 |= r.1 > CROWD; }
+    }
     /// Somebody needs page i, which is locked. If it is in a picture all of that opens, as far as it is only locked
     unsafe fn all_of_it(&mut self, i: usize) -> bool {
         let Some(k) = self.frame(i) else { return false };
@@ -475,6 +497,14 @@ impl Cold {
         // nobody sees them before all of them are complete
         if !page::protect(self.addr(i), m * PAGE, p) { page::die("cold memory: cannot open pages\n"); }
     }
+    /// The same, but they are lent, and only page `who` was asked for.
+    unsafe fn lend(&mut self, i: usize, m: usize, who: usize) {
+        let (room, sec) = (self.buf.add(PAGE * 4), self.sec());
+        for j in 0..m { let at = *self.at.add(i + j); self.store.get(at, room.add(j * PAGE), false); self.store.touch(at, sec); }
+        if !page::fill(self.addr(i), room, m, private(i) && private(i + m - 1)) || !page::protect(self.addr(i), m * PAGE, 1) { page::die("cold memory: cannot bring pages back\n"); }
+        for j in i..i + m { *self.st.add(j) = *self.st.add(j) & FLAGS | COPY | if j == who { self.warm } else { 0 } | OPEN; self.gives(j); }
+        self.count.lent += m as u64;
+    }
     /// All pages from i to e are going to be read now: like `open` for each of them, but in larger parts.
     unsafe fn need(&mut self, mut i: usize, e: usize) {
         let t = std::time::Instant::now();
@@ -544,13 +574,20 @@ impl Cold {
         while self.tail < to { self.collect(to.min(self.tail + 16)); if t.elapsed() >= most { break; } }
         self.tail >= to
     }
+    /// Page i is lent from now on.
+    unsafe fn gives(&mut self, i: usize) {
+        if self.lent == self.tail { self.most = if CALM.load(Ordering::Relaxed) { LOTS } else { OUT }; }
+        if self.lent - self.tail >= self.most { self.collect(self.tail + 1); }
+        *self.out.add(self.lent % self.most) = i as u32;
+        self.lent += 1;
+    }
     /// What was lent before number `to` comes back: if nobody wrote to it, what the store has is still true.
     unsafe fn collect(&mut self, to: usize) {
         while self.tail < to {
             // neighbours were lent one after the other: one call for all of them
-            let i = self.out[self.tail % OUT] as usize;
+            let i = *self.out.add(self.tail % self.most) as usize;
             let mut n = 0;
-            while self.tail < to && self.out[self.tail % OUT] as usize == i + n && (i + n) / RANGE == i / RANGE { self.tail += 1; if *self.st.add(i + n) & (COPY | 3) != COPY | OPEN { break; } *self.st.add(i + n) = *self.st.add(i + n) & !(COPY | 3) | PACKED; n += 1; }
+            while self.tail < to && *self.out.add(self.tail % self.most) as usize == i + n && (i + n) / RANGE == i / RANGE { self.tail += 1; if *self.st.add(i + n) & (COPY | 3) != COPY | OPEN { break; } *self.st.add(i + n) = *self.st.add(i + n) & !(COPY | 3) | PACKED; n += 1; }
             if n == 0 { continue; }
             if !page::protect(self.addr(i), n * PAGE, 0) { page::die("cold memory: cannot lock pages\n"); }
             page::drop(self.addr(i), n * PAGE);
@@ -928,13 +965,13 @@ pub fn start(java: usize) {
         let lo = match page::prepare() { Some(a) => a, None => return };
         let c = page::grab(std::mem::size_of::<Cold>() + PAGE) as *mut Cold;
         let (st, at, buf, store, chunks) = (page::grab(RANGE * RANGES), page::grab(RANGE * RANGES * 4), page::grab(PAGE * (4 + ROW) + SLACK), page::reserve(CHUNKS * CHUNK), page::grab(CHUNKS * std::mem::size_of::<Chunk>()));
-        let (four, seqs, work) = (page::grab(MANY * PAGE + SLACK), page::grab(std::mem::size_of::<Seqs>()), page::grab(WORK));
+        let (four, seqs, work, out) = (page::grab(MANY * PAGE + SLACK), page::grab(std::mem::size_of::<Seqs>()), page::grab(WORK), page::grab(LOTS * 4));
         if let Some(s) = std::env::var("TINYDROID_OLD").ok().and_then(|s| s.parse().ok()) { OLD.store(s, Ordering::Relaxed); }
         if let Some(s) = std::env::var("TINYDROID_JAVA").ok().and_then(|s| s.parse().ok()) { JAVA.store(s, Ordering::Relaxed); }
-        if c.is_null() || [st, at, buf, store, chunks, four, seqs, work].contains(&0) { return; }
+        if c.is_null() || [st, at, buf, store, chunks, four, seqs, work, out].contains(&0) { return; }
         c.write(Cold {
             lo: [lo, java, page::guest().0, page::ghosts().0, 0, page::block_pages().0], n: [0; RANGES], st: st as *mut u8, at: at as *mut u32, first: 0, second: 0, walked: 0, seen: (0, 0, 0), slow: 1, warm: 3 * HEAT, swept: 0, pain: 0, since: 0, last: 0, buf: buf as *mut u8, inc: (buf + PAGE * 3) as *mut u8,
-            store: Store { mem: store as *mut u8, chunks: chunks as *mut Chunk, top: 0, spare: NONE, open: [NONE; 4], bytes: 0, held: 0, dead: 0, busy: [u32::MAX; MANY], group: (u32::MAX, 0), four: four as *mut u8, seqs: seqs as *mut Seqs }, count: Count::default(), odd: (0, 0, 0), redo: usize::MAX, third: 0, old: false, wait: 0, born: std::time::Instant::now(), work: work as *mut u8, out: [0; OUT], lent: 0, tail: 0, mark: 0, here: [0; RANGES], was: [0; RANGES], eager: [(0, 0, 0); 16], woke: [0; WOKE], wokes: 0, learn: 0, wakes: 0, due: [0; WOKE], dues: (0, 0), due_at: 0, frames: [Frame::default(); FRAMES], owe: 0, hand: (0, 0), toil: 0, busy: 0,
+            store: Store { mem: store as *mut u8, chunks: chunks as *mut Chunk, top: 0, spare: NONE, open: [NONE; 4], bytes: 0, held: 0, dead: 0, busy: [u32::MAX; MANY], group: (u32::MAX, 0), four: four as *mut u8, seqs: seqs as *mut Seqs }, count: Count::default(), odd: (0, 0, 0), rush: (0, 0, false), redo: usize::MAX, third: 0, old: false, wait: 0, born: std::time::Instant::now(), work: work as *mut u8, out: out as *mut u32, most: OUT, lent: 0, tail: 0, mark: 0, marked: 0, here: [0; RANGES], was: [0; RANGES], eager: [(0, 0, 0); 16], woke: [0; WOKE], wokes: 0, learn: 0, wakes: 0, due: [0; WOKE], dues: (0, 0), due_at: 0, frames: [Frame::default(); FRAMES], owe: 0, hand: (0, 0), toil: 0, busy: 0,
         });
         C = c;
         // for tools that ask who holds the memory
@@ -1297,6 +1334,7 @@ pub fn step(now: u64, round: u64, java: usize, rest: bool, most: u64) {
         if since == 0 || now < since + PATIENCE { return; }
     }
     let helped = helped();
+    CALM.store(round >= tinydroid_core::machine::CALM, Ordering::Relaxed);
     settle(Some(java));
     #[cfg(feature = "trace")]
     if TRAIL.on() { hold(); unsafe { (*C).stamp(now); } release(); return; }
@@ -1317,7 +1355,12 @@ pub fn step(now: u64, round: u64, java: usize, rest: bool, most: u64) {
             // Where the second hand has a processor to itself a page that comes back has cost the app little, and it was away for a while all the same. So
             // it goes as fast as that is cheap: for the app, and for the other processor. What the collector opens does not count: it needs nearly as many
             // pages when the hands are slow. Only if that and all the rest take a quarter of the time they give way as well.
-            if helped {
+            // Where there is plenty of room a round lasts as long as the processor has worked for it, and that is what it may cost a part of. Clocks do not say what it costs: on a
+            // computer that is busy with something else everything takes several times as long
+            if round >= tinydroid_core::machine::CALM {
+                let (cost, work) = (u * BACK + l * LOAN, round * was);
+                c.slow = if cost > work / 6 { (was + was / 2 + 1).min(16) } else if cost < work / 10 { (was * 3 / 4).max(1) } else { was };
+            } else if helped {
                 let time = (now - c.since).max(1);
                 let cost = c.pain.saturating_sub(c.swept);
                 // An app that is far above the budget pays a tenth of the time however slow they are, most of it for what it needs every few seconds. As long as
@@ -1335,14 +1378,16 @@ pub fn step(now: u64, round: u64, java: usize, rest: bool, most: u64) {
         let round = if rest { round } else { round * c.slow };
         // Where memory is short the hands go round several times a second, and an app does not need everything in each of these rounds: what somebody came
         // back for is left alone for a second, however many rounds that is
-        c.warm = if short { 1_000_000_000u64.div_ceil(round).clamp(1, 7) as u8 } else { 3 } * HEAT;
-        let dt = (now - c.last).min(round / 3);
+        c.warm = if short { 1_000_000_000u64.div_ceil(round).clamp(1, 7) as u8 } else if CALM.load(Ordering::Relaxed) { 1 } else { 3 } * HEAT;
+        let dt = (now - c.last).min(if CALM.load(Ordering::Relaxed) { tinydroid_core::machine::STEP } else { round / 3 });
         if c.last == 0 || now - c.last > round * 2 { c.second = (c.first + all / 2) % all.max(1); }
         c.last = now;
         // what was lent a step ago or earlier; what there is no time for has to wait for the next step
-        let to = if rest { c.lent } else { c.mark };
-        c.collect_for(to, DOSE.min(std::time::Duration::from_nanos(most)));
-        c.mark = c.lent;
+        let calm = CALM.load(Ordering::Relaxed);
+        let due = !calm || now > c.marked + STAYS;
+        let to = if rest { c.lent } else if due { c.mark } else { c.tail };
+        let back = c.collect_for(to, DOSE.min(std::time::Duration::from_nanos(most)));
+        if due && (back || !calm) { (c.mark, c.marked) = (c.lent, now); }
         let n = (all as u128 * dt as u128 / round.max(1) as u128) as usize;
         // when there is nothing left it is better to wait once more than to take it from others
         let dose = if round <= 125_000_000 { DOSE * 2 } else { DOSE };
@@ -1390,7 +1435,7 @@ pub fn frames() {
 pub fn squeeze(most: u64) -> u64 { if HELP.load(Ordering::Relaxed) == THERE { u64::MAX } else { squeezing(most, false) } }
 fn squeezing(most: u64, aside: bool) -> u64 {
     // nothing is packed any more, or not here
-    let over = || !on() || STILL.load(Ordering::Relaxed) || aside && HELP.load(Ordering::Relaxed) != THERE;
+    let over = || !on() || STILL.load(Ordering::Relaxed) || CALM.load(Ordering::Relaxed) || aside && HELP.load(Ordering::Relaxed) != THERE;
     if over() { return u64::MAX; }
     #[cfg(feature = "trace")]
     if TRAIL.on() { return 1_000_000_000; }
@@ -1486,6 +1531,8 @@ fn squeezing(most: u64, aside: bool) -> u64 {
     BUSY.store(false, Ordering::Release);
     again
 }
+/// There is plenty of room. What is packed already would get a third smaller, but that takes five times as long as packing it did: nobody is to pay for that here
+static CALM: AtomicBool = AtomicBool::new(false);
 /// Memory that `squeeze` works with: it is given back every time
 const WORK: usize = ((2 * MANY + 1) * PAGE + 2 * SLACK + if std::mem::size_of::<Work>() > std::mem::size_of::<heap::Work>() { std::mem::size_of::<Work>() } else { std::mem::size_of::<heap::Work>() } + PAGE - 1) & !(PAGE - 1);
 /// Makes the dictionary for the Java heap (pack/heap.rs) once enough of it is packed, from pages all over it. Takes some 40 ms, so this is only for the thread

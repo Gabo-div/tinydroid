@@ -190,7 +190,15 @@ Objects lie in regions of 64 KiB (`heap.rs`). New ones are collected often and q
 
 Pages of mapped files are released when they exceed seven eighths of the budget, or every second if they have grown by 6 MB. What is read once from an APK is released after every megabyte. On Windows, which leaves such pages in the working set until somebody asks, the pages of this program and of the libraries of Windows are released, too (`host/src/win/count.rs`). They stay in the memory of the system while there is room, so what is touched again comes back at once.
 
-With 256 MB or more, and with 0 for no limit, nobody has to save (`plenty` in `fw/os.rs`): the translator has more room, the collector comes less often, and apps see a phone with 4 GB. Nothing is packed or released until 28 MB are left (`Vm::roomy` stays true until 24 MB of own memory are left); from there on everything is as above.
+With 256 MB or more, and with 0 for no limit, nobody has to save (`plenty` in `fw/os.rs`): the translator has more room, the collector comes less often, and apps see a phone with 4 GB. Until 28 MB are left (`Vm::roomy` stays true until 24 MB of own memory are left) memory is packed there only where hardly anybody waits for it; from there on everything is as above.
+
+- While an app opens nothing is packed. Ten seconds after its first picture the hands go round once, in ten seconds (`CALM` in `machine.rs`). Most of what a large app needs to open it never looks at again. Less than 32 MB is left alone.
+- After that the hands go with the work of the processor and not with the clock. So at rest they stand still, and what the last touch needed is there for the next one, even an hour later.
+- If what comes back costs more than a sixth of that work the hands go slower. This is counted in pages and not measured: on a busy computer everything takes several times as long, and the hands would stop there.
+- The garbage collector of an app may walk through its whole heap. Who has more than 200 faults in 20 ms gets the pages beside that one as well, a row of 16 at a time, and they stay for at least a second (`RUSH` and `STAYS` in `cold.rs`).
+- Pages of files are released when 32 MB more have come, at most every 30 seconds.
+
+An app made with React Native, in its development build, took 500 MB at rest and 530 MB in use before. Now it takes 120 to 160 MB and 230 MB, and opening a page is about a tenth more work for the processor.
 
 An app that needs more than the budget is asked to give back its caches (`Keeper` in `machine.rs`): `onTrimMemory`, as on a phone that is short of memory, after three seconds above the budget, then at most every 20 seconds. It hears nothing while somebody scrolls.
 

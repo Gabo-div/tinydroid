@@ -41,6 +41,8 @@ public class Main extends Activity {
         if (i.getData() != null) say("link " + i.getData());
         if (what != null) new Thread(() -> { try { act(what, i); } catch (Throwable e) { say(what + ": " + e); } }).start();
     }
+    private static java.nio.LongBuffer[] kept;
+    private static long adds() { long h = 0; for (java.nio.LongBuffer b : kept) for (int j = 0; j < 1 << 17; j++) h = h * 31 + b.get(j); return h; }
     private static byte[] all(InputStream i) throws IOException { ByteArrayOutputStream o = new ByteArrayOutputStream(); byte[] b = new byte[65536]; for (int n; (n = i.read(b)) > 0; ) o.write(b, 0, n); return o.toByteArray(); }
     private static String sum(byte[] b) throws Exception { return String.format("%d %032x", b.length, new java.math.BigInteger(1, java.security.MessageDigest.getInstance("MD5").digest(b))); }
     private void act(String what, Intent i) throws Exception {
@@ -62,6 +64,9 @@ public class Main extends Activity {
             }
             // a page of a server, as long as it is
             case "get": { HttpURLConnection h = (HttpURLConnection) new URL(i.getStringExtra("url")).openConnection(); h.setConnectTimeout(5000); say("got " + i.getStringExtra("tag") + ' ' + sum(all(h.getInputStream()))); break; }
+            // memory that it keeps, and whether all of that is still what it was
+            case "keeps": kept = new java.nio.LongBuffer[i.getIntExtra("mb", 1)]; for (int k = 0; k < kept.length; k++) { kept[k] = java.nio.ByteBuffer.allocateDirect(1 << 20).asLongBuffer(); for (int j = 0; j < 1 << 17; j++) kept[k].put(j, k * 31L + j / 3); } say("keeps " + adds()); break;
+            case "counts": say("counts " + adds()); break;
             // does it know this package, and could it open it?
             case "sees": { android.content.pm.PackageManager m = getPackageManager(); boolean y; try { m.getPackageInfo(i.getStringExtra("pkg"), 0); y = true; } catch (android.content.pm.PackageManager.NameNotFoundException e) { y = false; } say("sees " + (m.getLaunchIntentForPackage(i.getStringExtra("pkg")) != null) + ' ' + y); break; }
             // a link: does it know who opens it, and off it goes
